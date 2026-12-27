@@ -1,0 +1,147 @@
+//! The simplified spelling, which removes or replaces the letters of a word that
+//! a dictionary can restore.
+
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
+
+/// Letters that are simplified when doubled. A double s stays, because it does
+/// not sound like a single one: "poisson" and "poison".
+const SIMPLIFIED_DOUBLES: &str = "bcdfglmnprtz";
+const VOWELS: &str = "aeiouy";
+/// Shorter words only lose their diacritics, because the other rules would
+/// merge too many of them, such as "ah" and "a".
+const MIN_SIMPLIFIED_LENGTH: usize = 3;
+
+/// A word in the simplified spelling. Words that share a simplified form are
+/// the possible readings of each other.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SimplifiedForm(String);
+
+impl SimplifiedForm {
+    /// Simplifies a word, whether it is already partly simplified or not.
+    pub fn of(word: &str) -> Self {
+        let letters = remove_diacritics(&word.to_lowercase());
+        if letters.chars().count() < MIN_SIMPLIFIED_LENGTH {
+            return Self(letters);
+        }
+        let letters = replace_greek_digraphs(&letters);
+        let letters = remove_silent_h(&letters);
+        let letters = replace_y_between_consonants(&letters);
+        let letters = shorten_qu(&letters);
+        let letters = replace_final_x(&letters);
+        Self(simplify_doubles(&letters))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn remove_diacritics(word: &str) -> String {
+    word.replace('œ', "oe")
+        .replace('æ', "ae")
+        .nfd()
+        .filter(|letter| !is_combining_mark(*letter))
+        .collect()
+}
+
+fn replace_greek_digraphs(word: &str) -> String {
+    word.replace("ph", "f")
+        .replace("th", "t")
+        .replace("rh", "r")
+}
+
+/// Keeps the h of "ch" and "sh", which changes the sound.
+fn remove_silent_h(word: &str) -> String {
+    let mut previous = None;
+    let mut kept = String::new();
+    for letter in word.chars() {
+        if letter != 'h' || matches!(previous, Some('c' | 's')) {
+            kept.push(letter);
+        }
+        previous = Some(letter);
+    }
+    kept
+}
+
+/// Replaces the y of "système" and "papy", but not the one of "payer" or
+/// "yeux".
+fn replace_y_between_consonants(word: &str) -> String {
+    let letters: Vec<char> = word.chars().collect();
+    let is_vowel = |index: usize| letters.get(index).is_some_and(|l| VOWELS.contains(*l));
+    letters
+        .iter()
+        .enumerate()
+        .map(|(index, letter)| match letter {
+            'y' if index > 0 && !is_vowel(index - 1) && !is_vowel(index + 1) => 'i',
+            _ => *letter,
+        })
+        .collect()
+}
+
+/// Shortens "qu" before a vowel or an apostrophe.
+fn shorten_qu(word: &str) -> String {
+    let mut shortened = word.to_owned();
+    for next in VOWELS.chars().chain(['\'']) {
+        shortened = shortened.replace(&format!("qu{next}"), &format!("q{next}"));
+    }
+    shortened
+}
+
+fn replace_final_x(word: &str) -> String {
+    match word.strip_suffix('x') {
+        Some(start) => format!("{start}s"),
+        None => word.to_owned(),
+    }
+}
+
+/// Leaves longer runs of a letter, such as "www", which are not spellings.
+fn simplify_doubles(word: &str) -> String {
+    let letters: Vec<char> = word.chars().collect();
+    letters
+        .chunk_by(|letter, next| letter == next)
+        .map(|run| match run {
+            [letter, _] if SIMPLIFIED_DOUBLES.contains(*letter) => letter.to_string(),
+            _ => run.iter().collect(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn of_applies_each_rule() {
+        let cases = [
+            ("être", "etre"),
+            ("cœur", "coeur"),
+            ("appartement", "apartement"),
+            ("poisson", "poisson"),
+            ("philosophie", "filosofie"),
+            ("bibliothèque", "biblioteqe"),
+            ("homme", "ome"),
+            ("chat", "chat"),
+            ("système", "sisteme"),
+            ("payer", "payer"),
+            ("yeux", "yeus"),
+            ("quelque", "qelqe"),
+            ("qu'", "q'"),
+            ("cinq", "cinq"),
+            ("deux", "deus"),
+            ("ppp", "ppp"),
+            ("Été", "ete"),
+        ];
+
+        for (word, expected) in cases {
+            assert_eq!(SimplifiedForm::of(word).as_str(), expected, "{word}");
+        }
+    }
+
+    #[test]
+    fn of_only_removes_the_diacritics_of_short_words() {
+        for (word, expected) in [("ah", "ah"), ("là", "la"), ("à", "a"), ("", "")] {
+            assert_eq!(SimplifiedForm::of(word).as_str(), expected, "{word}");
+        }
+    }
+}

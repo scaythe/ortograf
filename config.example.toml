@@ -1,0 +1,12 @@
+# Words that the correction writes as they are here. A word typed without its
+# capitals or in the simplified spelling gets the spelling of this list.
+words = ["git", "commit", "commits", "path", "GitHub"]
+
+# Text that replaces each abbreviation.
+[abbreviations]
+bcp = "beaucoup"
+ds = "dans"
+pcq = "parce que"
+qd = "quand"
+qqch = "quelque chose"
+tjs = "toujours"

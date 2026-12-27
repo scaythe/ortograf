@@ -1,0 +1,22 @@
+[tools]
+dprint = "0.66.1"
+rust = "1.99.0"
+
+[tasks.fmt]
+description = "Formats the files with dprint, and the Rust files with rustfmt"
+run = "dprint fmt"
+
+[tasks.lint]
+description = "Checks the Rust code with clippy, and the format of the files"
+run = [
+  "cargo clippy --all-targets -- --deny warnings",
+  "dprint check",
+]
+
+[tasks.test]
+description = "Runs the tests"
+run = "cargo test"
+
+[tasks.install]
+description = "Installs the ortograf command with cargo"
+run = "cargo install --path . --locked"
