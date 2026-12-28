@@ -75,7 +75,10 @@ compiles the `ortograf` command, and installs it with cargo.
     `html`, or `text`, which removes the marks of the marked words and leaves
     any other Markdown as it is
   - `--changes` also lists the changed words on the standard error, then the
-    doubtful ones after a `?`, with their other readings and their context
+    doubtful ones. Each doubtful word is shown after a `?`, between brackets in
+    the text around it. The possible words follow, the most probable first, and
+    the result uses the first one. The percentage of a word is its probability
+    among all the possible ones, and `(typed)` marks the typed word
 - `ortograf readings [FILE]` lists the possible readings of each part of a text,
   without choosing between them. The output has one JSON object per line, for
   use by other programs

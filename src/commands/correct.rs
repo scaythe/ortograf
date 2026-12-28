@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use ortograf::capitals::capitalize_sentences;
-use ortograf::choice::{choose_readings, find_alternatives};
+use ortograf::choice::{Choice, Doubt, choose_readings, find_doubts};
 use ortograf::model::Model;
 use ortograf::output::{Format, write_text};
 use ortograf::readings::{TokenReadings, find_readings};
@@ -28,14 +28,14 @@ pub fn correct_with_changes(file: Option<&Path>, format: Format) -> Result<()> {
     let text = read_input(file)?;
     let model = open_model()?;
     let correction = correct_text(&text, &model, &read_settings()?)?;
-    let alternatives = find_alternatives(&correction.readings, &model.statistics())?;
+    let doubts = find_doubts(&correction.readings, &model.statistics())?;
 
     write_output(&write_text(&correction.tokens, format))?;
     // Separates the changes from the text, whose last line may lack its line
     // break.
     eprintln!();
     print_changes(&correction.tokens);
-    print_doubts(&correction.tokens, &alternatives);
+    print_doubts(&correction.tokens, &doubts);
     Ok(())
 }
 
@@ -71,18 +71,29 @@ fn is_kept_space(corrected: &CorrectedToken) -> bool {
     corrected.token.is_space() && corrected.token.text == corrected.text
 }
 
-fn print_doubts(corrected: &[CorrectedToken], alternatives: &[Vec<String>]) {
-    let doubts = alternatives.iter().enumerate();
-    for (index, texts) in doubts.filter(|(_, texts)| !texts.is_empty()) {
-        eprintln!("? {} : {}", quote(texts), write_context(corrected, index));
+fn print_doubts(corrected: &[CorrectedToken], doubts: &[Doubt]) {
+    for doubt in doubts {
+        eprintln!("? {}", write_context(corrected, doubt.index));
+        for choice in &doubt.choices {
+            eprintln!("{}", describe_choice(choice));
+        }
     }
 }
 
-/// Writes the texts between quotes, which show a space. It can be the
-/// alternative of a hyphen.
-fn quote(texts: &[String]) -> String {
-    let quoted: Vec<_> = texts.iter().map(|text| format!("\"{text}\"")).collect();
-    quoted.join(", ")
+fn describe_choice(choice: &Choice) -> String {
+    let percentage = 100.0 * choice.probability;
+    let text = quote_space(&choice.text);
+    let mark = if choice.is_typed { " (typed)" } else { "" };
+    format!("{percentage:6.0} %  {text}{mark}")
+}
+
+/// Writes a space between quotes, which show it. It can be the alternative of a
+/// hyphen.
+fn quote_space(text: &str) -> String {
+    if text.trim().is_empty() {
+        return format!("\"{text}\"");
+    }
+    text.to_owned()
 }
 
 /// Writes a token between brackets, with the text around it.
@@ -92,7 +103,7 @@ fn write_context(corrected: &[CorrectedToken], index: usize) -> String {
     let before = join_texts(&corrected[start..index]);
     let after = join_texts(&corrected[index + 1..end]);
     let context = format!("{before}[{}]{after}", corrected[index].text);
-    context.replace('\n', " ").trim().to_owned()
+    context.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn join_texts(corrected: &[CorrectedToken]) -> String {
