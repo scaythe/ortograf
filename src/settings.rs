@@ -5,7 +5,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
 use crate::simplify::SimplifiedForm;
@@ -16,14 +16,31 @@ use crate::words::normalize_word;
 #[serde(deny_unknown_fields, default)]
 struct SettingsFile {
     words: Vec<String>,
-    abbreviations: HashMap<String, String>,
+    abbreviations: HashMap<String, Expansion>,
+}
+
+/// What an abbreviation stands for, as the settings file writes it.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Expansion {
+    Text(String),
+    Texts(Vec<String>),
+}
+
+impl Expansion {
+    fn into_texts(self) -> Vec<String> {
+        match self {
+            Self::Text(text) => vec![text],
+            Self::Texts(texts) => texts,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct Settings {
     words: HashMap<String, String>,
     words_by_form: HashMap<SimplifiedForm, String>,
-    abbreviations: HashMap<String, String>,
+    abbreviations: HashMap<String, Vec<String>>,
 }
 
 impl Settings {
@@ -38,7 +55,6 @@ impl Settings {
 
     pub fn parse(content: &str) -> Result<Self> {
         let file: SettingsFile = toml::from_str(content)?;
-        let normalize_key = |(key, value): (String, String)| (normalize_word(&key), value);
         Ok(Self {
             words_by_form: file
                 .words
@@ -50,7 +66,11 @@ impl Settings {
                 .into_iter()
                 .map(|w| (normalize_word(&w), w))
                 .collect(),
-            abbreviations: file.abbreviations.into_iter().map(normalize_key).collect(),
+            abbreviations: file
+                .abbreviations
+                .into_iter()
+                .map(parse_abbreviation)
+                .collect::<Result<_>>()?,
         })
     }
 
@@ -64,12 +84,24 @@ impl Settings {
         self.words_by_form.get(form).map(String::as_str)
     }
 
-    /// Returns the text that an abbreviation stands for.
-    pub fn expand(&self, abbreviation: &str) -> Option<&str> {
+    /// Returns the texts that an abbreviation can stand for. There is at least
+    /// one.
+    pub fn expand(&self, abbreviation: &str) -> Option<&[String]> {
         self.abbreviations
             .get(&normalize_word(abbreviation))
-            .map(String::as_str)
+            .map(Vec::as_slice)
     }
+}
+
+fn parse_abbreviation(
+    (abbreviation, expansion): (String, Expansion),
+) -> Result<(String, Vec<String>)> {
+    let texts = expansion.into_texts();
+    ensure!(
+        !texts.is_empty(),
+        "the abbreviation \"{abbreviation}\" has no text"
+    );
+    Ok((normalize_word(&abbreviation), texts))
 }
 
 #[cfg(test)]
@@ -79,6 +111,11 @@ mod tests {
     #[test]
     fn parse_rejects_an_unknown_key() {
         assert!(Settings::parse("word = []").is_err());
+    }
+
+    #[test]
+    fn parse_rejects_an_abbreviation_without_text() {
+        assert!(Settings::parse("[abbreviations]\ndl = []").is_err());
     }
 
     #[test]

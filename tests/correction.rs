@@ -7,7 +7,7 @@ use ortograf::settings::Settings;
 use ortograf::tokens::{TokenKind, tokenize};
 use rusqlite::Connection;
 
-const SENTENCES: [&str; 8] = [
+const SENTENCES: [&str; 9] = [
     "Il va à la mer.",
     "Il a la clé.",
     "Où est l'homme qui a mangé ?",
@@ -16,6 +16,7 @@ const SENTENCES: [&str; 8] = [
     "Un chat dans l'appartement.",
     "La salle est grande.",
     "Une assiette sale.",
+    "L'ami a des amis.",
 ];
 const SETTINGS: &str = r#"
     words = ["git", "Zoé", "ij"]
@@ -23,6 +24,7 @@ const SETTINGS: &str = r#"
     ds = "dans"
     ajd = "aujourd'hui"
     ide = "IntelliJ"
+    am = ["ami", "amis"]
 "#;
 
 #[test]
@@ -88,6 +90,12 @@ fn correct_applies_the_settings() {
         correct("Ds l'apartement ajd"),
         "Dans l'appartement aujourd'hui"
     );
+}
+
+#[test]
+fn correct_chooses_the_text_of_an_abbreviation_from_the_context() {
+    assert_eq!(correct("il a des am"), "il a des amis");
+    assert_eq!(correct("lam"), "l'ami");
 }
 
 #[test]

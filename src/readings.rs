@@ -141,7 +141,7 @@ impl ReadingFinder<'_> {
     fn find_expression(&self, typed: &[&str]) -> Result<Option<Vec<String>>> {
         if typed
             .iter()
-            .any(|word| self.find_imposed_reading(word).is_some())
+            .any(|word| self.find_imposed_readings(word).is_some())
         {
             return Ok(None);
         }
@@ -226,8 +226,8 @@ impl ReadingFinder<'_> {
         if self.foreign_words.contains(&compound) {
             return Ok(vec![keep_verbatim(typed)]);
         }
-        if let Some(imposed) = self.find_imposed_reading(typed) {
-            return Ok(vec![imposed]);
+        if let Some(imposed) = self.find_imposed_readings(typed) {
+            return Ok(imposed);
         }
         if !self.dictionary.contains(&normalize_word(typed))? {
             return self.read_unknown_word(sentence, index);
@@ -260,17 +260,17 @@ impl ReadingFinder<'_> {
         texts.iter().map(read).collect()
     }
 
-    /// Returns the reading that the marked words of the text or the settings
-    /// impose.
-    fn find_imposed_reading(&self, typed: &str) -> Option<Reading> {
+    /// Returns the readings that the marked words of the text or the settings
+    /// impose. An abbreviation can have several ones.
+    fn find_imposed_readings(&self, typed: &str) -> Option<Vec<Reading>> {
         if self.foreign_words.contains(&normalize_word(typed)) {
-            return Some(keep_verbatim(typed));
+            return Some(vec![keep_verbatim(typed)]);
         }
-        let text = self
-            .settings
-            .expand(typed)
-            .or_else(|| self.settings.find_word(typed))?;
-        Some(keep(&copy_style(typed, text)))
+        if let Some(texts) = self.settings.expand(typed) {
+            return Some(keep_all(typed, texts));
+        }
+        let word = self.settings.find_word(typed)?;
+        Some(vec![keep(&copy_style(typed, word))])
     }
 
     fn read_unknown_word(&self, sentence: &[Token], index: usize) -> Result<Vec<Reading>> {
@@ -278,8 +278,9 @@ impl ReadingFinder<'_> {
         if typed.chars().count() == 1 {
             return Ok(vec![keep(typed)]);
         }
-        if let Some(text) = self.find_settings_text(typed) {
-            return Ok(vec![keep(&copy_style(typed, &text))]);
+        let settings_texts = self.find_settings_texts(typed);
+        if !settings_texts.is_empty() {
+            return Ok(keep_all(typed, &settings_texts));
         }
         let mut readings = self.read_similar_words(sentence, index)?;
         let lacks_diacritics = |reading: &Reading| lacks_only_diacritics(typed, &reading.text);
@@ -292,21 +293,28 @@ impl ReadingFinder<'_> {
     }
 
     /// Returns the word of the settings that has the simplified form of a typed
-    /// word. The typed word can also be an elided word followed by a word or an
-    /// abbreviation of the settings.
-    fn find_settings_text(&self, typed: &str) -> Option<String> {
+    /// word. Without such a word, returns the texts that the typed word can stand
+    /// for when it is an elided word followed by a word or an abbreviation of the
+    /// settings.
+    fn find_settings_texts(&self, typed: &str) -> Vec<String> {
         if let Some(word) = self.settings.find_word_by_form(&SimplifiedForm::of(typed)) {
-            return Some(word.to_owned());
+            return vec![word.to_owned()];
         }
         let typed = normalize_word(typed);
-        ELIDED_BEFORE_NOUNS.iter().find_map(|elided| {
-            let rest = strip_elided(&typed, elided)?;
-            let text = self
-                .settings
-                .expand(rest)
-                .or_else(|| self.settings.find_word_by_form(&SimplifiedForm::of(rest)))?;
-            elide_before(elided, text)
-        })
+        ELIDED_BEFORE_NOUNS
+            .iter()
+            .filter_map(|elided| Some((elided, strip_elided(&typed, elided)?)))
+            .flat_map(|(elided, rest)| self.find_settings_texts_after(elided, rest))
+            .collect()
+    }
+
+    fn find_settings_texts_after(&self, elided: &str, typed: &str) -> Vec<String> {
+        let elide = |text: &str| elide_before(elided, text);
+        if let Some(texts) = self.settings.expand(typed) {
+            return texts.iter().filter_map(|text| elide(text)).collect();
+        }
+        let word = self.settings.find_word_by_form(&SimplifiedForm::of(typed));
+        word.and_then(elide).into_iter().collect()
     }
 
     /// Keeps an unknown word that is also a French word without its diacritics, if
@@ -487,6 +495,12 @@ fn is_joined(sentence: &[Token], index: usize) -> bool {
     let is_hyphen = |token: &Token| token.text == HYPHEN;
     sentence[..index].last().is_some_and(is_hyphen)
         || sentence.get(index + 1).is_some_and(is_hyphen)
+}
+
+/// Reads each text as it is, in the style of the typed word.
+fn keep_all(typed: &str, texts: &[String]) -> Vec<Reading> {
+    let read = |text: &String| keep(&copy_style(typed, text));
+    texts.iter().map(read).collect()
 }
 
 /// Reads a text as it is.

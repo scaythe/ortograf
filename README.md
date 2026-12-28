@@ -106,13 +106,17 @@ The model is `ortograf/model.sqlite` in the data directory of the user,
 by default on Linux, holds the words and the abbreviations of the user. This
 file is optional, and `config.example.toml` is an example of it.
 
+An abbreviation can stand for several texts, such as the singular and the plural
+of a word. The correction then uses the rest of the sentence to choose one.
+
 ## Correction
 
 1. The text is split into words. Marked words, text between two `"`, addresses,
    paths, identifiers and acronyms stay as they are
-2. An abbreviation of the settings is replaced by its full text, and a word of
-   the settings gets the spelling that it has there. Both are also recognized
-   after "l", "d" or "qu": with "API" in the settings, "lapi" gives "l'API"
+2. An abbreviation of the settings is replaced by the text that it stands for,
+   and a word of the settings gets the spelling that it has there. Both are also
+   recognized after "l", "d" or "qu": with "API" in the settings, "lapi" gives
+   "l'API"
 3. An expression of the lexicon typed as separate words, such as "sine qua non",
    is corrected as a whole
 4. A known word typed with diacritics, such as "où", stays as it is. So does a

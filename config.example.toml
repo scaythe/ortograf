@@ -2,9 +2,11 @@
 # capitals or in the simplified spelling gets the spelling of this list.
 words = ["git", "commit", "commits", "path", "GitHub"]
 
-# Text that replaces each abbreviation.
+# Text that replaces each abbreviation. When there are several ones, the sentence
+# decides between them.
 [abbreviations]
 bcp = "beaucoup"
+dl = ["téléchargement", "téléchargements"]
 ds = "dans"
 pcq = "parce que"
 qd = "quand"
