@@ -7,13 +7,15 @@ use ortograf::settings::Settings;
 use ortograf::tokens::{TokenKind, tokenize};
 use rusqlite::Connection;
 
-const SENTENCES: [&str; 6] = [
+const SENTENCES: [&str; 8] = [
     "Il va à la mer.",
     "Il a la clé.",
     "Où est l'homme qui a mangé ?",
     "Pierre ou Marie mange.",
     "Il est marié.",
     "Un chat dans l'appartement.",
+    "La salle est grande.",
+    "Une assiette sale.",
 ];
 const SETTINGS: &str = r#"
     words = ["git", "Zoé"]
@@ -31,6 +33,13 @@ fn correct_chooses_the_reading_from_the_context() {
 #[test]
 fn correct_restores_the_letters_that_a_word_lacks() {
     assert_eq!(correct("l'ome qi a mange"), "l'homme qui a mangé");
+}
+
+#[test]
+fn correct_replaces_a_known_word_only_when_the_context_calls_for_it() {
+    assert_eq!(correct("la sale est grande"), "la salle est grande");
+    assert_eq!(correct("une assiette sale"), "une assiette sale");
+    assert_eq!(correct("sale"), "sale");
 }
 
 #[test]
@@ -96,7 +105,8 @@ fn list_words(sentences: &[&str]) -> Lexicon {
         .flat_map(|sentence| tokenize(sentence))
         .filter(|token| token.kind == TokenKind::Word)
         .map(|token| token.text.to_lowercase())
-        .chain(["gît", "sale", "salle"].map(str::to_owned))
+        // "git", a word of the settings, has the same simplified spelling.
+        .chain(["gît"].map(str::to_owned))
         .map(|word| (word, build_word()))
         .collect()
 }

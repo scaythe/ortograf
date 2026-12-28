@@ -12,6 +12,10 @@ const KEPT_SEQUENCES: usize = 40;
 /// A typed word that is correct in itself is replaced only by a reading at
 /// least this many times more probable.
 const MIN_REPLACEMENT_RATIO: f64 = 30.0;
+/// A reading with other letters than a typed word that exists, such as "salle"
+/// for "sale", is made this many times less probable. It is an error more often
+/// than a reading that only adds accents.
+const OTHER_LETTERS_HANDICAP: f64 = 3.0;
 /// A word that only sounds like the typed one is made this many times less
 /// probable, on top of the probability of its pronunciation. Without this, it
 /// would replace too many foreign words.
@@ -114,6 +118,7 @@ fn weigh_origin(origin: Origin) -> f64 {
     match origin {
         Origin::Typed => MIN_REPLACEMENT_RATIO.ln(),
         Origin::Kept | Origin::Spelling => 0.0,
+        Origin::OtherLetters => -OTHER_LETTERS_HANDICAP.ln(),
         Origin::Pronunciation { probability } => (probability / PRONUNCIATION_HANDICAP).ln(),
     }
 }

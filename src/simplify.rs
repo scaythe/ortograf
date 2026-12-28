@@ -23,7 +23,7 @@ pub struct SimplifiedForm(String);
 impl SimplifiedForm {
     /// Simplifies a word, whether it is already partly simplified or not.
     pub fn of(word: &str) -> Self {
-        let letters = remove_diacritics(&word.to_lowercase());
+        let letters = remove_diacritics(&normalize_word(word));
         if letters.chars().count() < MIN_SIMPLIFIED_LENGTH {
             return Self(letters);
         }
@@ -40,7 +40,7 @@ impl SimplifiedForm {
         let joined: String = tokens
             .iter()
             .filter(|token| token.kind == TokenKind::Word)
-            .map(|word| Self::of(&normalize_word(word.text)).0.replace('\'', ""))
+            .map(|word| Self::of(word.text).0.replace('\'', ""))
             .collect();
         Self::of(&joined)
     }
@@ -58,12 +58,39 @@ impl SimplifiedForm {
     }
 }
 
+/// Tells whether a word has accents or other diacritics.
+pub fn has_diacritics(word: &str) -> bool {
+    let word = normalize_word(word);
+    remove_diacritics(&word) != word
+}
+
+/// Tells whether a typed word only lacks the diacritics, the apostrophes and the
+/// hyphens of a text, as "sale" does for "salé", but not for "salle".
+pub fn lacks_only_marks(typed: &str, text: &str) -> bool {
+    let mut typed = split_diacritics(typed).into_iter().peekable();
+    let text = split_diacritics(text);
+    let mut added = text.iter().filter(|c| typed.next_if_eq(*c).is_none());
+    added.all(|c| is_combining_mark(*c)) && typed.next().is_none()
+}
+
+/// Returns the letters and the diacritics of a text, each diacritic after its
+/// letter.
+fn split_diacritics(text: &str) -> Vec<char> {
+    split_ligatures(&normalize_word(text))
+        .nfd()
+        .filter(|c| c.is_alphanumeric() || is_combining_mark(*c))
+        .collect()
+}
+
 fn remove_diacritics(word: &str) -> String {
-    word.replace('œ', "oe")
-        .replace('æ', "ae")
+    split_ligatures(word)
         .nfd()
         .filter(|letter| !is_combining_mark(*letter))
         .collect()
+}
+
+fn split_ligatures(word: &str) -> String {
+    word.replace('œ', "oe").replace('æ', "ae")
 }
 
 fn replace_greek_digraphs(word: &str) -> String {
@@ -119,13 +146,26 @@ fn replace_final_x(word: &str) -> String {
 /// Leaves longer runs of a letter, such as "www", which are not spellings.
 fn simplify_doubles(word: &str) -> String {
     let letters: Vec<char> = word.chars().collect();
-    letters
-        .chunk_by(|letter, next| letter == next)
-        .map(|run| match run {
-            [letter, _] if SIMPLIFIED_DOUBLES.contains(*letter) => letter.to_string(),
-            _ => run.iter().collect(),
-        })
-        .collect()
+    let mut simplified = String::new();
+    for run in letters.chunk_by(|letter, next| letter == next) {
+        let kept = if is_simplified_double(&simplified, run) {
+            &run[1..]
+        } else {
+            run
+        };
+        simplified.extend(kept);
+    }
+    simplified
+}
+
+/// Tells whether a run of the same letter after others loses one. A double l
+/// after an i often sounds like a y: "fille" is not "file".
+fn is_simplified_double(before: &str, run: &[char]) -> bool {
+    match run {
+        ['l', 'l'] => !before.ends_with('i'),
+        [letter, _] => SIMPLIFIED_DOUBLES.contains(*letter),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -139,6 +179,8 @@ mod tests {
             ("cœur", "coeur"),
             ("appartement", "apartement"),
             ("poisson", "poisson"),
+            ("fille", "fille"),
+            ("salle", "sale"),
             ("philosophie", "filosofie"),
             ("bibliothèque", "biblioteqe"),
             ("homme", "ome"),
@@ -148,6 +190,7 @@ mod tests {
             ("yeux", "yeus"),
             ("quelque", "qelqe"),
             ("qu'", "q'"),
+            ("qu’", "q'"),
             ("cinq", "cinq"),
             ("deux", "deus"),
             ("ppp", "ppp"),
@@ -163,6 +206,27 @@ mod tests {
     fn of_only_removes_the_diacritics_of_short_words() {
         for (word, expected) in [("ah", "ah"), ("là", "la"), ("à", "a"), ("", "")] {
             assert_eq!(SimplifiedForm::of(word).as_str(), expected, "{word}");
+        }
+    }
+
+    #[test]
+    fn lacks_only_marks_ignores_the_marks_of_the_text() {
+        let cases = [
+            ("sale", "salé", true),
+            ("sale", "salle", false),
+            ("lame", "l'âme", true),
+            ("oeuvre", "œuvre", true),
+            ("peutetre", "peut-être", true),
+            ("pris", "prix", false),
+            ("salé", "sale", false),
+            ("hélene", "hélène", true),
+            ("hèlene", "hélène", false),
+            ("sale", "sales", false),
+            ("sales", "sale", false),
+        ];
+
+        for (typed, text, expected) in cases {
+            assert_eq!(lacks_only_marks(typed, text), expected, "{typed} {text}");
         }
     }
 

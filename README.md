@@ -19,7 +19,7 @@ mandatory, so a text can mix the simplified and the standard spelling.
 | Rule                                                     | Standard                  | Simplified            |
 | -------------------------------------------------------- | ------------------------- | --------------------- |
 | No diacritics                                            | été, ça, cœur             | ete, ca, coeur        |
-| Single consonants, except the double s                   | appartement               | apartement            |
+| Single consonants, except `ss`, and `ll` after an `i`    | appartement               | apartement            |
 | `f`, `t` and `r` for `ph`, `th` and `rh`                 | philosophie, bibliothèque | filosofie, biblioteqe |
 | No silent h                                              | homme                     | ome                   |
 | `i` for a `y` between consonants or at the end of a word | système, papy             | sisteme, papi         |
@@ -31,10 +31,20 @@ Words of one or two letters only lose their diacritics.
 Apostrophes, hyphens and capitals can be left out too: "lhomme" for "l'homme",
 "estce" or "est ce" for "est-ce", "paris" for "Paris".
 
+Sometimes, the simplified spelling of a word is another word: "dis" for "dix",
+"sale" for "salle". The correction then keeps the typed word, unless the other
+one is much more probable in the sentence: "il a dis ans" gives "il a dix ans",
+but "une assiette sale" stays.
+
 A word can also be typed as it sounds: "orkestre" for "orchestre", "bato" for
 "bateau", "sience" for "science". This only works when what is typed is neither
 a word nor the simplified spelling of one: "fam" gives "femme", but "fame" gives
 "famé".
+
+Several proposals to reform French spelling have rules like these, for example
+the Beslais report of 1965 and the
+[dictionary of the EROFA association](https://www.lambert-lucas.com/wp-content/uploads/2022/11/OA-dictionnaire-EROFA.pdf).
+EROFA keeps the accents and the `qu`.
 
 ## Marked words
 
@@ -90,18 +100,20 @@ file is optional, and `config.example.toml` is an example of it.
    acronyms stay as they are
 2. An abbreviation of the settings is replaced by its full text, and a word of
    the settings gets the spelling that it has there
-3. A known word typed with letters that its simplified spelling lacks, such as
-   "où" or "salle", stays as it is. So does a known word with a capital inside a
-   sentence, which can be a name
+3. A known word typed with diacritics, such as "où", stays as it is. So does a
+   known word with a capital inside a sentence, which can be a name
 4. For each other word, the model lists the readings with the same simplified
    spelling. A reading is a word, several words joined by a hyphen, or a word
    after an elided one such as "l'". When no reading has this spelling, the
    model guesses the most probable pronunciations of the typed word in French,
-   and lists the words that have one of them. The correction then keeps the most
-   probable sequence of words in each sentence. The probability of a word
-   depends on the two words before it
-5. A typed word that exists, such as "passe", is replaced only by a much more
-   probable one
+   and lists the words that have one of them. An unknown word with a capital
+   inside a sentence only gets diacritics, apostrophes or hyphens. The
+   correction then keeps the most probable sequence of words in each sentence.
+   The probability of a word depends on the two words before it
+5. A typed word that exists is replaced only by a word that is much more
+   probable. The difference must be greater for a word with other letters, such
+   as "salle" for "sale", than for a word with other accents, such as "passé"
+   for "passe"
 6. The first word of each sentence and of each paragraph gets a capital. After a
    line that ends with a comma or a colon, such as the greeting of a letter, the
    first word stays as it is. So does the first word of a list item or of a

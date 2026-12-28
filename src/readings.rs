@@ -9,7 +9,7 @@ use crate::dictionary::Dictionary;
 use crate::pronouncer::Pronouncer;
 use crate::pronunciation::{SimilarText, find_by_pronunciation};
 use crate::settings::Settings;
-use crate::simplify::SimplifiedForm;
+use crate::simplify::{SimplifiedForm, has_diacritics, lacks_only_marks};
 use crate::spelling::find_by_spelling;
 use crate::tokens::{HYPHEN, Token, TokenKind, tokenize};
 use crate::words::{capitalize, copy_style, normalize_word};
@@ -41,6 +41,9 @@ pub enum Origin {
     Kept,
     /// A text with the simplified spelling of the typed one.
     Spelling,
+    /// A text with the simplified spelling of a typed word that exists, but with
+    /// other letters than it.
+    OtherLetters,
     /// A text that sounds like the typed one, with the probability that the typed
     /// one is pronounced so.
     Pronunciation { probability: f64 },
@@ -93,13 +96,10 @@ struct ReadingFinder<'a> {
 
 impl ReadingFinder<'_> {
     fn read_sentence<'t>(&self, sentence: &[Token<'t>]) -> Result<Vec<TokenReadings<'t>>> {
-        let first_word = sentence
-            .iter()
-            .position(|token| token.kind == TokenKind::Word);
         let read = |(index, token): (usize, &Token<'t>)| {
             let readings = match token.kind {
                 TokenKind::Space => self.read_space(sentence, index)?,
-                TokenKind::Word => self.read_word(token.text, Some(index) == first_word)?,
+                TokenKind::Word => self.read_word(sentence, index)?,
                 TokenKind::Mark => vec![keep(token.text)],
                 TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => {
                     vec![keep_verbatim(token.text)]
@@ -135,22 +135,44 @@ impl ReadingFinder<'_> {
         Ok(!self.dictionary.find_compounds(&form)?.is_empty())
     }
 
-    fn read_word(&self, typed: &str, starts_sentence: bool) -> Result<Vec<Reading>> {
+    fn read_word(&self, sentence: &[Token], index: usize) -> Result<Vec<Reading>> {
+        let typed = sentence[index].text;
+        let compound = normalize_word(&join_compound(sentence, index));
+        if self.foreign_words.contains(&compound) {
+            return Ok(vec![keep_verbatim(typed)]);
+        }
         if let Some(imposed) = self.find_imposed_reading(typed) {
             return Ok(vec![imposed]);
         }
         if !self.dictionary.contains(&normalize_word(typed))? {
-            return self.read_unknown_word(typed);
+            return self.read_unknown_word(sentence, index);
         }
-        if is_certain(typed, starts_sentence) {
+        if has_diacritics(typed) || can_be_name(sentence, index) {
             return Ok(vec![self.write_reading(
                 typed,
                 &normalize_word(typed),
                 Origin::Typed,
             )?]);
         }
+        if SimplifiedForm::of(typed).as_str() != normalize_word(typed) {
+            return self.read_by_letters(typed);
+        }
+        self.read_simplified_word(typed)
+    }
+
+    /// Returns the readings of a typed word that exists, and that can also be the
+    /// simplified spelling of others, as "sale" is for "salle".
+    fn read_simplified_word(&self, typed: &str) -> Result<Vec<Reading>> {
+        let read = |text: &String| {
+            let origin = if lacks_only_marks(typed, text) {
+                Origin::Spelling
+            } else {
+                Origin::OtherLetters
+            };
+            self.write_reading(typed, text, origin)
+        };
         let texts = find_by_spelling(typed, self.dictionary)?;
-        self.read_texts(typed, &texts)
+        texts.iter().map(read).collect()
     }
 
     /// Returns the reading that the marked words of the text or the settings
@@ -166,7 +188,8 @@ impl ReadingFinder<'_> {
         Some(keep(&copy_style(typed, text)))
     }
 
-    fn read_unknown_word(&self, typed: &str) -> Result<Vec<Reading>> {
+    fn read_unknown_word(&self, sentence: &[Token], index: usize) -> Result<Vec<Reading>> {
+        let typed = sentence[index].text;
         if typed.chars().count() == 1 {
             return Ok(vec![keep(typed)]);
         }
@@ -174,18 +197,35 @@ impl ReadingFinder<'_> {
         if let Some(word) = self.settings.find_word_by_form(&form) {
             return Ok(vec![keep(&copy_style(typed, word))]);
         }
-        let mut readings = self.read_similar_words(typed)?;
+        let mut readings = self.read_similar_words(sentence, index)?;
         readings.push(keep(typed));
         Ok(readings)
     }
 
     /// Returns the readings of an unknown word. Many words can sound like it, so
-    /// its spelling comes first.
-    fn read_similar_words(&self, typed: &str) -> Result<Vec<Reading>> {
-        let texts = find_by_spelling(typed, self.dictionary)?;
-        if texts.is_empty() {
+    /// its spelling comes first. A name is often not French, so its sound is not
+    /// used.
+    fn read_similar_words(&self, sentence: &[Token], index: usize) -> Result<Vec<Reading>> {
+        let typed = sentence[index].text;
+        if can_be_name(sentence, index) {
+            return self.read_by_letters(typed);
+        }
+        let readings = self.read_by_spelling(typed)?;
+        if readings.is_empty() {
             return self.read_by_pronunciation(typed);
         }
+        Ok(readings)
+    }
+
+    fn read_by_spelling(&self, typed: &str) -> Result<Vec<Reading>> {
+        self.read_texts(typed, &find_by_spelling(typed, self.dictionary)?)
+    }
+
+    /// Returns the readings that only add diacritics, apostrophes or hyphens to
+    /// the typed word.
+    fn read_by_letters(&self, typed: &str) -> Result<Vec<Reading>> {
+        let mut texts = find_by_spelling(typed, self.dictionary)?;
+        texts.retain(|text| lacks_only_marks(typed, text));
         self.read_texts(typed, &texts)
     }
 
@@ -227,11 +267,21 @@ impl ReadingFinder<'_> {
     }
 }
 
-/// Tells whether a known word can only be itself: it has letters that its
-/// simplified form lacks, or a capital inside a sentence, as a name has.
-fn is_certain(typed: &str, starts_sentence: bool) -> bool {
-    let has_more_letters = SimplifiedForm::of(typed).as_str() != normalize_word(typed);
-    has_more_letters || (typed.starts_with(char::is_uppercase) && !starts_sentence)
+/// Tells whether a word has a capital that the start of the sentence does not
+/// explain.
+fn can_be_name(sentence: &[Token], index: usize) -> bool {
+    let is_word = |token: &Token| token.kind == TokenKind::Word;
+    let starts_sentence = !sentence[..index].iter().any(is_word);
+    sentence[index].text.starts_with(char::is_uppercase) && !starts_sentence
+}
+
+/// Returns the word at this position with the words that hyphens join to it. An
+/// elided word before them, such as "l'", is left out.
+fn join_compound(sentence: &[Token], index: usize) -> String {
+    let is_part = |token: &&Token| token.is_word_or_hyphen() && !token.text.ends_with(['\'', '’']);
+    let start = index - sentence[..index].iter().rev().take_while(is_part).count();
+    let parts = sentence[start..].iter().take_while(is_part);
+    parts.map(|token| token.text).collect()
 }
 
 /// Reads a text as it is.
@@ -267,15 +317,35 @@ fn keep_space(text: &str) -> Reading {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Model;
     use crate::model::tests::build;
 
     #[test]
     fn find_readings_lists_what_each_token_can_stand_for() {
-        let words = ["passe", "passé", "homme", "peut-être", "où", "ou"];
+        let words = [
+            "passe",
+            "passé",
+            "donne",
+            "donné",
+            "homme",
+            "peut-être",
+            "où",
+            "ou",
+            "sale",
+            "salé",
+            "salle",
+            "dis",
+            "dix",
+            "appartement",
+        ];
         let model = build(&["Oui."], &words.map(|word| (word, 1.0)));
-        let cases: [(&str, &[&str]); 8] = [
+        let cases: [(&str, &[&str]); 12] = [
             ("passe", &["passe", "passé"]),
             ("passé", &["passé"]),
+            ("donne", &["donne", "donné"]),
+            ("sale", &["sale", "salle", "salé"]),
+            ("dis", &["dis", "dix"]),
+            ("apartement", &["appartement", "apartement"]),
             ("lome", &["l'homme", "lome"]),
             ("peutetre", &["peut-être", "peutetre"]),
             ("ou", &["ou", "où"]),
@@ -285,19 +355,93 @@ mod tests {
         ];
 
         for (typed, expected) in cases {
-            let actual = find_readings(
-                &tokenize(typed),
-                &model.dictionary(),
-                &model.pronouncer(),
-                &Settings::default(),
-            )
-            .unwrap();
+            let actual = find_texts(typed, typed, &model);
 
-            let [token] = &actual[..] else {
-                panic!("several tokens in {typed}");
-            };
-            let texts: Vec<_> = token.readings.iter().map(|reading| &reading.text).collect();
-            assert_eq!(texts, expected);
+            assert_eq!(actual, expected);
         }
+    }
+
+    #[test]
+    fn find_readings_only_adds_the_marks_of_an_unknown_name() {
+        let words = ["un", "hélène", "appartement"];
+        let model = build(&["Un."], &words.map(|word| (word, 1.0)));
+        let cases: [(&str, &str, &[&str]); 5] = [
+            ("un Helene", "Helene", &["Hélène", "Helene"]),
+            ("un Hélene", "Hélene", &["Hélène", "Hélene"]),
+            ("un Apartement", "Apartement", &["Apartement"]),
+            (
+                "un apartement",
+                "apartement",
+                &["appartement", "apartement"],
+            ),
+            ("Apartement", "Apartement", &["Appartement", "Apartement"]),
+        ];
+
+        for (text, typed, expected) in cases {
+            let actual = find_texts(text, typed, &model);
+
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn find_readings_tells_a_known_word_from_one_with_other_letters() {
+        let model = build(
+            &["Oui."],
+            &["sale", "salé", "salle"].map(|word| (word, 1.0)),
+        );
+        let cases = [
+            (
+                "sale",
+                vec![Origin::Typed, Origin::OtherLetters, Origin::Spelling],
+            ),
+            ("salle", vec![Origin::Typed]),
+        ];
+
+        for (typed, expected) in cases {
+            let readings = find_word_readings(typed, typed, &model);
+            let actual: Vec<_> = readings.iter().map(|reading| reading.origin).collect();
+
+            assert_eq!(actual, expected, "{typed}");
+        }
+    }
+
+    #[test]
+    fn find_readings_keeps_a_foreign_compound_in_the_whole_text() {
+        let model = build(&["Oui."], &[("dév", 1.0)]);
+        let cases: [(&str, &[&str]); 4] = [
+            ("_web-dev et web-dev", &["dev"]),
+            ("_web-dev et l'web-dev.", &["dev"]),
+            ("_web-dev et dev", &["dév", "dev"]),
+            ("web-dev", &["dév", "dev"]),
+        ];
+
+        for (text, expected) in cases {
+            let actual = find_texts(text, "dev", &model);
+
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    /// Returns the texts that a typed word of a text can stand for.
+    fn find_texts(text: &str, typed: &str, model: &Model) -> Vec<String> {
+        let readings = find_word_readings(text, typed, model);
+        readings.into_iter().map(|reading| reading.text).collect()
+    }
+
+    /// Returns the readings of a typed word of a text.
+    fn find_word_readings(text: &str, typed: &str, model: &Model) -> Vec<Reading> {
+        let readings = find_readings(
+            &tokenize(text),
+            &model.dictionary(),
+            &model.pronouncer(),
+            &Settings::default(),
+        )
+        .unwrap();
+        let word = readings
+            .into_iter()
+            .find(|word| word.token.text == typed)
+            .expect("the text holds the typed word");
+        word.readings
     }
 }
