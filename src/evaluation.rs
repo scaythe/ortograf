@@ -1,5 +1,5 @@
-//! Measures a correction on correct texts. Two measures compare the words with
-//! the original: one corrects the texts after their simplification, the other
+//! Measures how well a correction restores texts. Two measures compare the words
+//! with the original: one corrects the texts after their simplification, the other
 //! corrects them as they are.
 
 use std::collections::HashMap;

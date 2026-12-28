@@ -12,6 +12,7 @@ use ortograf::output::Format;
 use commands::build::build;
 use commands::correct::{correct, correct_with_changes};
 use commands::evaluate::evaluate;
+use commands::readings::list_readings;
 
 /// Restores the standard spelling of French typed in a simplified spelling.
 #[derive(Parser)]
@@ -36,9 +37,14 @@ enum Command {
         #[arg(long)]
         changes: bool,
     },
-    /// Corrects correct texts, simplified or not, and counts the wrong words.
+    /// Lists the possible readings of each part of a text, as lines of JSON.
+    Readings {
+        /// Text to read, the standard input by default.
+        file: Option<PathBuf>,
+    },
+    /// Measures how well the correction restores a text, which is the reference.
     Evaluate {
-        #[arg(required = true)]
+        /// Texts to restore, the standard input by default.
         files: Vec<PathBuf>,
     },
 }
@@ -52,6 +58,7 @@ fn main() -> Result<()> {
             changes,
         } if changes => correct_with_changes(file.as_deref(), format),
         Command::Correct { file, format, .. } => correct(file.as_deref(), format),
+        Command::Readings { file } => list_readings(file.as_deref()),
         Command::Evaluate { files } => evaluate(&files),
     }
 }

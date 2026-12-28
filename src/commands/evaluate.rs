@@ -1,4 +1,4 @@
-//! Measures the correction on texts.
+//! Measures how well the correction restores texts.
 
 use std::cmp::Reverse;
 use std::path::PathBuf;
@@ -11,20 +11,25 @@ use ortograf::readings::find_readings;
 use ortograf::settings::Settings;
 use ortograf::tokens::Token;
 
-use crate::files::{open_model, read_settings, read_text};
+use crate::files::{open_model, read_input, read_settings, read_text};
 
 const SHOWN_ERRORS: usize = 20;
 
 pub fn evaluate(files: &[PathBuf]) -> Result<()> {
-    let texts: Vec<_> = files
-        .iter()
-        .map(|path| read_text(path))
-        .collect::<Result<_>>()?;
+    let texts = read_texts(files)?;
     let model = open_model()?;
     let settings = read_settings()?;
     let correct = |tokens: &[Token]| correct_tokens(tokens, &model, &settings);
     print_evaluation(&evaluation::evaluate(&texts, correct)?);
     Ok(())
+}
+
+/// Reads the files, or the standard input without any.
+fn read_texts(files: &[PathBuf]) -> Result<Vec<String>> {
+    if files.is_empty() {
+        return Ok(vec![read_input(None)?]);
+    }
+    files.iter().map(|path| read_text(path)).collect()
 }
 
 fn correct_tokens(tokens: &[Token], model: &Model, settings: &Settings) -> Result<Vec<String>> {

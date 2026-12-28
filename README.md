@@ -1,7 +1,7 @@
 # ortograf
 
-Restores the standard spelling of French typed fast, without accents,
-apostrophes, hyphens or capitals, and with simplified words:
+Restores the standard spelling of French typed without accents, apostrophes,
+hyphens or capitals, and with simplified words:
 
 ```console
 $ echo "aujourdhui il va a la biblioteqe avec deus filosofes" | ortograf correct
@@ -62,9 +62,14 @@ compiles the `ortograf` command, and installs it with cargo.
     any other Markdown as it is
   - `--changes` also lists the changed words on the standard error, then the
     doubtful ones after a `?`, with their other readings and their context
-- `ortograf evaluate FILE...` measures the correction on correct texts. It
-  corrects them once with simplified words and once as they are, and lists the
-  words that differ from the original
+- `ortograf readings [FILE]` lists the possible readings of each part of a text,
+  without choosing between them. The output has one JSON object per line, for
+  use by other programs
+- `ortograf evaluate [FILE...]` measures how well the correction restores the
+  spelling of the files, or of the standard input. It corrects them once with
+  simplified words and once as they are, and lists the words that differ from
+  the original. The list also includes the errors of the original that the
+  correction fixes
 
 The model is `ortograf/model.sqlite` in the data directory of the user,
 `~/.local/share` by default on Linux.
@@ -107,6 +112,7 @@ file is optional, and `config.example.toml` is an example of it.
 
 ## Development
 
+The correction can also be used as a library, and `src/lib.rs` lists its steps.
 `mise run test` runs the tests. `mise run lint` runs clippy on the code, and
 checks the format of the files. `mise run fmt` formats the files.
 
