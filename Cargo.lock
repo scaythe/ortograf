@@ -474,17 +474,26 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "bzip2",
- "clap",
  "dirs",
  "pulldown-cmark",
  "regex",
  "rusqlite",
  "serde",
- "serde_json",
  "tempfile",
  "toml",
  "unicode-normalization",
  "ureq",
+]
+
+[[package]]
+name = "ortograf-cli"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "ortograf",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

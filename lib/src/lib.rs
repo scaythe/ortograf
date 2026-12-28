@@ -8,9 +8,13 @@
 //! 3. [`choice`] chooses the most probable readings, from statistics
 //! 4. [`capitals`] writes the capitals of the sentences
 //! 5. [`output`] writes the result in a format
+//!
+//! [`correction`] runs the steps 1 to 4 together. [`sources`] downloads what the
+//! [`model`] is built from, which holds the dictionary and the statistics.
 
 pub mod capitals;
 pub mod choice;
+pub mod correction;
 mod counts;
 pub mod dictionary;
 mod documentation;
@@ -29,4 +33,5 @@ pub mod sources;
 mod spelling;
 pub mod statistics;
 pub mod tokens;
+pub mod user_files;
 mod words;

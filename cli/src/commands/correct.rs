@@ -3,15 +3,13 @@
 use std::path::Path;
 
 use anyhow::Result;
-use ortograf::capitals::capitalize_sentences;
-use ortograf::choice::{Choice, Doubt, choose_readings, find_doubts};
-use ortograf::model::Model;
+use ortograf::choice::{Choice, Doubt, find_doubts};
+use ortograf::correction::correct_text;
 use ortograf::output::{Format, write_text};
-use ortograf::readings::{TokenReadings, find_readings};
-use ortograf::settings::Settings;
-use ortograf::tokens::{CorrectedToken, tokenize};
+use ortograf::tokens::CorrectedToken;
+use ortograf::user_files::{open_model, read_settings};
 
-use crate::files::{open_model, read_input, read_settings, write_output};
+use crate::files::{read_input, write_output};
 
 /// Number of tokens shown on each side of a doubtful one.
 const SHOWN_CONTEXT: usize = 6;
@@ -37,23 +35,6 @@ pub fn correct_with_changes(file: Option<&Path>, format: Format) -> Result<()> {
     print_changes(&correction.tokens);
     print_doubts(&correction.tokens, &doubts);
     Ok(())
-}
-
-struct Correction<'a> {
-    readings: Vec<TokenReadings<'a>>,
-    tokens: Vec<CorrectedToken<'a>>,
-}
-
-fn correct_text<'a>(text: &'a str, model: &Model, settings: &Settings) -> Result<Correction<'a>> {
-    let readings = find_readings(
-        &tokenize(text),
-        &model.dictionary(),
-        &model.pronouncer(),
-        settings,
-    )?;
-    let chosen = choose_readings(&readings, &model.statistics())?;
-    let tokens = capitalize_sentences(&chosen);
-    Ok(Correction { readings, tokens })
 }
 
 fn print_changes(tokens: &[CorrectedToken]) {

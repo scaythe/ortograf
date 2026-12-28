@@ -7,7 +7,7 @@ use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 
 use anyhow::{Error, Result};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use ortograf::output::Format;
 
 use commands::build::build;
@@ -23,7 +23,7 @@ const VERSION: &str = match option_env!("ORTOGRAF_VERSION") {
 
 /// Restores the standard spelling of French typed in a simplified spelling.
 #[derive(Parser)]
-#[command(version = VERSION)]
+#[command(name = "ortograf", version = VERSION)]
 struct Arguments {
     #[command(subcommand)]
     command: Command,
@@ -38,8 +38,8 @@ enum Command {
         /// Text to correct, the standard input by default.
         file: Option<PathBuf>,
         /// Format of the result.
-        #[arg(long, value_enum, default_value_t = Format::Markdown)]
-        format: Format,
+        #[arg(long, value_enum, default_value_t = OutputFormat::Markdown)]
+        format: OutputFormat,
         /// Lists the changed words and the doubtful ones on the standard error.
         #[arg(long)]
         changes: bool,
@@ -54,6 +54,26 @@ enum Command {
         /// Texts to restore, the standard input by default.
         files: Vec<PathBuf>,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum OutputFormat {
+    /// Closes the marks of italics and of code.
+    Markdown,
+    /// Converts the Markdown text into HTML.
+    Html,
+    /// Removes the marks of italics and of code.
+    Text,
+}
+
+impl From<OutputFormat> for Format {
+    fn from(format: OutputFormat) -> Self {
+        match format {
+            OutputFormat::Markdown => Self::Markdown,
+            OutputFormat::Html => Self::Html,
+            OutputFormat::Text => Self::Text,
+        }
+    }
 }
 
 fn main() -> Result<()> {
@@ -77,8 +97,8 @@ fn run(command: Command) -> Result<()> {
             file,
             format,
             changes,
-        } if changes => correct_with_changes(file.as_deref(), format),
-        Command::Correct { file, format, .. } => correct(file.as_deref(), format),
+        } if changes => correct_with_changes(file.as_deref(), format.into()),
+        Command::Correct { file, format, .. } => correct(file.as_deref(), format.into()),
         Command::Readings { file } => list_readings(file.as_deref()),
         Command::Evaluate { files } => evaluate(&files),
     }

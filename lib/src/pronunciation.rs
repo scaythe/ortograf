@@ -108,9 +108,8 @@ mod tests {
     use rusqlite::Connection;
 
     use super::*;
-    use crate::graphemes::{Grapheme, MIN_GRAPHEME_COUNT};
+    use crate::graphemes::{Grapheme, MIN_GRAPHEME_COUNT, split_graphemes};
     use crate::model::{LexiconWord, Model, ModelSources, build_model};
-    use crate::sources::split_graphemes;
 
     #[test]
     fn find_by_pronunciation_returns_the_words_that_a_simplified_one_stands_for() {

@@ -1,0 +1,19 @@
+[package]
+name = "ortograf"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Restores the standard spelling of French typed in a simplified spelling"
+
+[dependencies]
+anyhow.workspace = true
+bzip2 = "0.6.1"
+dirs = "7.0.0"
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+regex = "1.13.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde.workspace = true
+tempfile = "3.27.0"
+toml = "1.2.3"
+unicode-normalization = "0.1.26"
+ureq = "3.6.1"

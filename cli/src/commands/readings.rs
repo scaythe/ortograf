@@ -5,9 +5,10 @@ use std::path::Path;
 use anyhow::Result;
 use ortograf::readings::{TokenReadings, find_readings};
 use ortograf::tokens::{TokenKind, tokenize};
+use ortograf::user_files::{open_model, read_settings};
 use serde::Serialize;
 
-use crate::files::{open_model, read_input, read_settings, write_output};
+use crate::files::{read_input, write_output};
 
 /// A line of the output.
 #[derive(Serialize)]

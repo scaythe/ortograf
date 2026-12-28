@@ -10,8 +10,9 @@ use ortograf::model::Model;
 use ortograf::readings::find_readings;
 use ortograf::settings::Settings;
 use ortograf::tokens::Token;
+use ortograf::user_files::{open_model, read_settings};
 
-use crate::files::{open_model, read_input, read_settings, read_text, write_output};
+use crate::files::{read_input, read_text, write_output};
 
 const SHOWN_ERRORS: usize = 20;
 

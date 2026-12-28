@@ -12,8 +12,8 @@ use regex::{Captures, Regex};
 use tempfile::TempDir;
 
 use crate::documentation::{convert_asciidoc, extract_sentences};
-use crate::graphemes::Grapheme;
-use crate::model::{EnglishWord, Lexicon, LexiconWord};
+use crate::graphemes::{Grapheme, split_graphemes};
+use crate::model::{EnglishWord, Lexicon, LexiconWord, ModelSources};
 use crate::pronunciation::Pronunciation;
 
 const LEXICON_URL: &str = "https://www.lexique.org/databases/Lexique383/Lexique383.tsv";
@@ -77,26 +77,36 @@ enum Markup {
 const ENGLISH_WORDS_URL: &str = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/\
      525f9b560de45753a5ea01069454e72e9aa541c6/content/2018/en/en_full.txt";
 
+/// Downloads all that a model is built from.
+pub fn fetch_model_sources() -> Result<ModelSources> {
+    Ok(ModelSources {
+        lexicon: fetch_lexicon()?,
+        graphemes: fetch_graphemes()?,
+        sentences: [fetch_sentences()?, fetch_documentation_sentences()?].concat(),
+        english_words: fetch_english_words()?,
+    })
+}
+
 /// Downloads the words of Lexique, with their frequency and their
 /// pronunciations.
-pub fn fetch_lexicon() -> Result<Lexicon> {
+fn fetch_lexicon() -> Result<Lexicon> {
     parse_lexicon(BufReader::new(download(LEXICON_URL)?))
 }
 
 /// Downloads the graphemes of the words of Lexique.
-pub fn fetch_graphemes() -> Result<Vec<Vec<Grapheme>>> {
+fn fetch_graphemes() -> Result<Vec<Vec<Grapheme>>> {
     parse_graphemes(BufReader::new(download(GRAPHEMES_URL)?))
 }
 
 /// Downloads the French sentences of Tatoeba.
-pub fn fetch_sentences() -> Result<Vec<String>> {
+fn fetch_sentences() -> Result<Vec<String>> {
     parse_sentences(BufReader::new(MultiBzDecoder::new(download(
         SENTENCES_URL,
     )?)))
 }
 
 /// Downloads the sentences of the technical documentation, with Git.
-pub fn fetch_documentation_sentences() -> Result<Vec<String>> {
+fn fetch_documentation_sentences() -> Result<Vec<String>> {
     let mut sentences = Vec::new();
     for documentation in &DOCUMENTATIONS {
         sentences.extend(fetch_documentation(documentation)?);
@@ -191,7 +201,7 @@ fn list_files(directory: &Path, extension: &str) -> Result<Vec<PathBuf>> {
 }
 
 /// Downloads the English words of FrequencyWords.
-pub fn fetch_english_words() -> Result<Vec<EnglishWord>> {
+fn fetch_english_words() -> Result<Vec<EnglishWord>> {
     parse_english_words(BufReader::new(download(ENGLISH_WORDS_URL)?))
 }
 
@@ -272,21 +282,6 @@ fn parse_graphemes(mut content: impl BufRead) -> Result<Vec<Vec<Grapheme>>> {
         }
     }
     Ok(words)
-}
-
-/// Reads the graphemes of a word with their sounds, such as "ch-S.â-a.t-t.eau-o".
-pub(crate) fn split_graphemes(association: &str) -> Result<Vec<Grapheme>> {
-    let read = |grapheme: &str| {
-        let parts = grapheme.rsplit_once('-');
-        let (letters, phonemes) =
-            parts.with_context(|| format!("unknown grapheme in {association}"))?;
-        Ok(Grapheme::from_lexique(letters, phonemes))
-    };
-    association
-        .trim_end_matches('.')
-        .split('.')
-        .map(read)
-        .collect()
 }
 
 /// Returns the position of a column in a table separated by tabs.

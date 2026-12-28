@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use anyhow::{Context, Result};
 use unicode_normalization::UnicodeNormalization;
 
 /// Number of graphemes that tell which one can follow them.
@@ -44,6 +45,21 @@ impl Grapheme {
             sounds: String::new(),
         }
     }
+}
+
+/// Reads the graphemes of a word with their sounds, such as "ch-S.â-a.t-t.eau-o".
+pub fn split_graphemes(association: &str) -> Result<Vec<Grapheme>> {
+    let read = |grapheme: &str| {
+        let parts = grapheme.rsplit_once('-');
+        let (letters, phonemes) =
+            parts.with_context(|| format!("unknown grapheme in {association}"))?;
+        Ok(Grapheme::from_lexique(letters, phonemes))
+    };
+    association
+        .trim_end_matches('.')
+        .split('.')
+        .map(read)
+        .collect()
 }
 
 /// Only keeps the accents that change the sound of a letter.

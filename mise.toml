@@ -24,7 +24,7 @@ run = "cargo test"
 
 [tasks.install]
 description = "Installs the ortograf command with cargo"
-run = "cargo install --path . --locked"
+run = "cargo install --path cli --locked"
 
 # With musl, the command does not depend on the libraries of the system. The
 # compilation needs musl-gcc.

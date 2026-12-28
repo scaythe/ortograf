@@ -1,11 +1,10 @@
 //! Writes the corrected text in an output format.
 
-use clap::ValueEnum;
 use pulldown_cmark::{Parser, html};
 
 use crate::tokens::{CorrectedToken, TokenKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     /// Closes the marks of italics and of code.
     Markdown,

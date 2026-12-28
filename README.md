@@ -163,9 +163,9 @@ of a word. The correction then uses the rest of the sentence to choose one.
 
 ## Development
 
-The correction can also be used as a library, and `src/lib.rs` lists its steps.
-`mise run test` runs the tests. `mise run lint` runs clippy on the code and
-arbitre on the workflows, and checks the format of the files. `mise run fmt`
+The correction can also be used as a library, and `lib/src/lib.rs` lists its
+steps. `mise run test` runs the tests. `mise run lint` runs clippy on the code
+and arbitre on the workflows, and checks the format of the files. `mise run fmt`
 formats the files.
 
 To publish a release, run the "Release" workflow from the Actions tab of GitHub,

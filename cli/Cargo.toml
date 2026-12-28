@@ -1,0 +1,17 @@
+[package]
+name = "ortograf-cli"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The ortograf command, which corrects texts and builds the model"
+
+[[bin]]
+name = "ortograf"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap = { version = "4.6.10", features = ["derive"] }
+ortograf.workspace = true
+serde.workspace = true
+serde_json = "1.0.157"
