@@ -1,9 +1,11 @@
 //! Downloads the public data that the model is built from.
 
 use std::io::{BufRead, BufReader, Read};
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
 use bzip2::read::MultiBzDecoder;
+use regex::{Captures, Regex};
 
 use crate::graphemes::Grapheme;
 use crate::model::{EnglishWord, Lexicon, LexiconWord};
@@ -16,6 +18,11 @@ const PHONEMES_COLUMN: &str = "phon";
 const FILMS_FREQUENCY_COLUMN: &str = "freqfilms2";
 /// Occurrences per million words of books.
 const BOOKS_FREQUENCY_COLUMN: &str = "freqlivres";
+
+/// The "oe" that stands for "œ" in Lexique, which never holds this letter. The
+/// other ones, as in "moelle" and "coexister", are two letters.
+static SPLIT_LIGATURE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|[-' ])oe|oe(?:u|il|d)|foet|coel").unwrap());
 
 /// The words of Lexique, split into graphemes by Lexique-Infra.
 const GRAPHEMES_URL: &str = "http://www.lexique.org/databases/Lexique-Infra/\
@@ -103,8 +110,15 @@ impl LexiconColumns {
             frequency: films_frequency + books_frequency,
             pronunciations: [Pronunciation::from_lexique(phonemes)].into(),
         };
-        Ok((read_field(line, self.word)?.to_owned(), word))
+        Ok((join_ligature(read_field(line, self.word)?), word))
     }
+}
+
+/// Writes the "œ" of a word of Lexique.
+fn join_ligature(word: &str) -> String {
+    SPLIT_LIGATURE
+        .replace_all(word, |found: &Captures| found[0].replace("oe", "œ"))
+        .into_owned()
 }
 
 fn parse_graphemes(mut content: impl BufRead) -> Result<Vec<Vec<Grapheme>>> {
@@ -201,6 +215,26 @@ mod tests {
     #[test]
     fn parse_lexicon_rejects_a_file_without_the_expected_columns() {
         assert!(parse_lexicon("word\tfrequency\n".as_bytes()).is_err());
+    }
+
+    #[test]
+    fn join_ligature_only_joins_the_letters_of_a_ligature() {
+        for (word, expected) in [
+            ("coeur", "cœur"),
+            ("manoeuvre", "manœuvre"),
+            ("trompe-l'oeil", "trompe-l'œil"),
+            ("oeil-de-boeuf", "œil-de-bœuf"),
+            ("oesophage", "œsophage"),
+            ("foetus", "fœtus"),
+            ("coeliaque", "cœliaque"),
+            ("myxoedémateuse", "myxœdémateuse"),
+            ("coexister", "coexister"),
+            ("coefficient", "coefficient"),
+            ("moelle", "moelle"),
+            ("poète", "poète"),
+        ] {
+            assert_eq!(join_ligature(word), expected);
+        }
     }
 
     #[test]

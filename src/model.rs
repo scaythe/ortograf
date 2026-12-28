@@ -29,6 +29,9 @@ const MIN_WORD_PROBABILITY: f64 = 1e-9;
 /// or words of other languages.
 const MIN_ENGLISH_COUNT: u64 = 100;
 
+/// The French letters that ASCII lacks.
+const FRENCH_LETTERS: &str = "àâæçéèêëîïôœùûüÿ";
+
 const SCHEMA: &str = "
     CREATE TABLE entries (
         id INTEGER PRIMARY KEY,
@@ -164,20 +167,19 @@ fn insert_entries(
          VALUES (?, ?, ?, ?, ?, ?)",
     )?;
     let misspellings = find_misspellings(lexicon);
-    let known = counts
-        .entries
-        .iter()
-        .filter(|entry| is_known(entry, lexicon) && !is_misspelled(entry, &misspellings));
+    let known = counts.entries.iter().filter(|entry| {
+        lexicon.contains_key(&entry.text)
+            || is_common(entry) && !is_misspelled(entry, &misspellings)
+    });
     for entry in known {
         insert_entry(&mut insertion, entry, probabilities.compute(entry))?;
     }
     Ok(())
 }
 
-fn is_known(entry: &CountedEntry, lexicon: &Lexicon) -> bool {
-    entry.kind == EntryKind::Mark
-        || entry.count >= MIN_COUNT_OUTSIDE_LEXICON
-        || lexicon.contains_key(&entry.text)
+/// Tells whether an entry that the lexicon lacks is common enough to be known.
+fn is_common(entry: &CountedEntry) -> bool {
+    entry.kind == EntryKind::Mark || entry.count >= MIN_COUNT_OUTSIDE_LEXICON
 }
 
 /// Returns the simplified spellings of the lexicon that are not words of it.
@@ -189,10 +191,18 @@ fn find_misspellings(lexicon: &Lexicon) -> HashSet<String> {
         .collect()
 }
 
-/// Tells whether the sentences hold a misspelled word of the lexicon, such as
-/// "etre". The correction would take it for a correct word.
+/// Tells whether an entry that the lexicon lacks is a misspelled word, such as
+/// "etre" for "être" or "á" for "à". The correction would take it for a correct
+/// word.
 fn is_misspelled(entry: &CountedEntry, misspellings: &HashSet<String>) -> bool {
-    entry.kind == EntryKind::Word && !entry.is_name() && misspellings.contains(&entry.text)
+    entry.kind == EntryKind::Word
+        && !entry.is_name()
+        && (misspellings.contains(&entry.text) || !entry.text.chars().all(is_french))
+}
+
+/// Tells whether a character of a word exists in French.
+fn is_french(character: char) -> bool {
+    character.is_ascii() || FRENCH_LETTERS.contains(character)
 }
 
 fn insert_entry(insertion: &mut Statement, entry: &CountedEntry, probability: f64) -> Result<()> {

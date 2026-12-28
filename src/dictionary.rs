@@ -108,10 +108,21 @@ mod tests {
     }
 
     #[test]
-    fn contains_ignores_a_misspelled_word_of_the_lexicon() {
-        let model = build(&["etre", "etre", "etre", "etre"], &[("être", 1.0)]);
+    fn contains_ignores_a_misspelled_word() {
+        let model = build(&["etre á García"; 4], &[("être", 1.0), ("à", 1.0)]);
 
-        assert!(!model.dictionary().contains("etre").unwrap());
+        for (word, expected) in [
+            ("être", true),
+            ("etre", false),
+            ("á", false),
+            ("garcía", true),
+        ] {
+            assert_eq!(
+                model.dictionary().contains(word).unwrap(),
+                expected,
+                "{word}"
+            );
+        }
     }
 
     #[test]
