@@ -120,10 +120,13 @@ file is optional, and `config.example.toml` is an example of it.
    spelling. A reading is a word, several words joined by a hyphen, or a word
    after an elided one such as "l'". When no reading has this spelling, the
    model guesses the most probable pronunciations of the typed word in French,
-   and lists the words that have one of them. An unknown word with a capital
-   inside a sentence only gets diacritics, apostrophes or hyphens. The
-   correction then keeps the most probable sequence of words in each sentence.
-   The probability of a word depends on the two words before it
+   and lists the words that have one of them. When an unknown word is a French
+   word typed without its diacritics, the correction adds them, even if that
+   word is rare. An unknown word with a capital inside a sentence is an
+   exception, because it can be a name. The correction either leaves it as it
+   is, or only adds diacritics, apostrophes or hyphens. The correction then
+   keeps the most probable sequence of words in each sentence. The probability
+   of a word depends on the two words before it
 6. A typed word that exists is replaced only by a word that is much more
    probable. The difference must be greater for a word with other letters, such
    as "salle" for "sale", than for a word with other accents, such as "passé"

@@ -83,6 +83,12 @@ pub fn lacks_only_marks(typed: &str, text: &str) -> bool {
     added.all(|c| is_combining_mark(*c)) && typed.next().is_none()
 }
 
+/// Tells whether a typed word only lacks the diacritics of a single word, as
+/// "sale" does for "salé", but not "lame" for "l'âme".
+pub fn lacks_only_diacritics(typed: &str, text: &str) -> bool {
+    lacks_only_marks(typed, text) && text.chars().all(char::is_alphabetic)
+}
+
 /// Returns the letters and the diacritics of a text, each diacritic after its
 /// letter.
 fn split_diacritics(text: &str) -> Vec<char> {
@@ -237,6 +243,22 @@ mod tests {
 
         for (typed, text, expected) in cases {
             assert_eq!(lacks_only_marks(typed, text), expected, "{typed} {text}");
+        }
+    }
+
+    #[test]
+    fn lacks_only_diacritics_requires_a_single_word() {
+        for (typed, text, expected) in [
+            ("sale", "salé", true),
+            ("sale", "salle", false),
+            ("lame", "l'âme", false),
+            ("peutetre", "peut-être", false),
+        ] {
+            assert_eq!(
+                lacks_only_diacritics(typed, text),
+                expected,
+                "{typed} {text}"
+            );
         }
     }
 

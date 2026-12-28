@@ -9,7 +9,7 @@ use crate::dictionary::Dictionary;
 use crate::pronouncer::Pronouncer;
 use crate::pronunciation::{SimilarText, find_by_pronunciation};
 use crate::settings::Settings;
-use crate::simplify::{SimplifiedForm, has_diacritics, lacks_only_marks};
+use crate::simplify::{SimplifiedForm, has_diacritics, lacks_only_diacritics, lacks_only_marks};
 use crate::spelling::find_by_spelling;
 use crate::tokens::{HYPHEN, Token, TokenKind, tokenize};
 use crate::words::{capitalize, copy_style, normalize_word};
@@ -274,7 +274,10 @@ impl ReadingFinder<'_> {
             return Ok(vec![keep(&copy_style(typed, word))]);
         }
         let mut readings = self.read_similar_words(sentence, index)?;
-        readings.push(keep(typed));
+        let lacks_diacritics = |reading: &Reading| lacks_only_diacritics(typed, &reading.text);
+        if can_be_name(sentence, index) || !readings.iter().any(lacks_diacritics) {
+            readings.push(keep(typed));
+        }
         Ok(readings)
     }
 
@@ -499,6 +502,27 @@ mod tests {
     }
 
     #[test]
+    fn find_readings_always_adds_the_diacritics_of_an_unknown_word() {
+        let words = ["un", "prédictible", "âne"];
+        let model = build(&["Un."], &words.map(|word| (word, 1.0)));
+        let cases: [(&str, &str, &[&str]); 3] = [
+            ("predictible", "predictible", &["prédictible"]),
+            (
+                "un Predictible",
+                "Predictible",
+                &["Prédictible", "Predictible"],
+            ),
+            ("lane", "lane", &["l'âne", "lane"]),
+        ];
+
+        for (text, typed, expected) in cases {
+            let actual = find_texts(text, typed, &model);
+
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    #[test]
     fn find_readings_tells_a_known_word_from_one_with_other_letters() {
         let model = build(
             &["Oui."],
@@ -574,8 +598,8 @@ mod tests {
         let cases: [(&str, &[&str]); 4] = [
             ("_web-dev et web-dev", &["dev"]),
             ("_web-dev et l'web-dev.", &["dev"]),
-            ("_web-dev et dev", &["dév", "dev"]),
-            ("web-dev", &["dév", "dev"]),
+            ("_web-dev et dev", &["dév"]),
+            ("web-dev", &["dév"]),
         ];
 
         for (text, expected) in cases {
