@@ -14,8 +14,9 @@ pub fn open_model() -> Result<Model> {
     Model::open(&find_model_path()?)
 }
 
+/// Tells whether the user has a model that this version can read.
 pub fn has_model() -> Result<bool> {
-    Ok(find_model_path()?.exists())
+    Model::exists(&find_model_path()?)
 }
 
 /// Builds the model in a temporary file, so that a failure keeps the current

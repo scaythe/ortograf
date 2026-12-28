@@ -13,6 +13,7 @@
 //! [`model`] is built from, which holds the dictionary and the statistics.
 
 pub mod capitals;
+pub mod categories;
 pub mod choice;
 pub mod correction;
 mod counts;

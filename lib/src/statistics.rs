@@ -3,6 +3,8 @@
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, Row};
 
+use crate::categories::CategoryId;
+
 pub const SENTENCE_START: &str = "<start>";
 pub const SENTENCE_END: &str = "<end>";
 /// Stands for any text that is not to be corrected.
@@ -14,6 +16,10 @@ pub const UNKNOWN_WORD_PROBABILITY: f64 = 1e-8;
 /// statistics use one word of context less ("stupid backoff").
 const BACKOFF: f64 = 0.4;
 
+/// Weight, in occurrences, of the usual probability of a category against its
+/// probability after an entry. It matters after the rare entries.
+const USUAL_CATEGORY_WEIGHT: f64 = 10.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntryId(pub u32);
 
@@ -22,6 +28,15 @@ pub struct EntryId(pub u32);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub id: EntryId,
+    probability: f64,
+    category: Option<EntryCategory>,
+}
+
+/// The category of an entry, such as the infinitives.
+#[derive(Debug, Clone, PartialEq)]
+struct EntryCategory {
+    id: CategoryId,
+    /// The probability of all the entries of the category together.
     probability: f64,
 }
 
@@ -40,9 +55,12 @@ impl<'a> Statistics<'a> {
 
     /// Finds an entry by its text, as `normalize_word` writes it.
     pub fn find_entry(&self, text: &str) -> Result<Option<Entry>> {
-        let mut query = self
-            .connection
-            .prepare_cached("SELECT id, probability FROM entries WHERE text = ?")?;
+        let mut query = self.connection.prepare_cached(
+            "SELECT entries.id, entries.probability,
+                     entries.category, categories.probability AS category_probability
+                 FROM entries LEFT JOIN categories ON categories.id = entries.category
+                 WHERE text = ?",
+        )?;
         Ok(query.query_row([text], read_entry).optional()?)
     }
 
@@ -89,9 +107,22 @@ impl<'a> Statistics<'a> {
     fn compute_after_one(&self, previous: EntryId, entry: &Entry) -> Result<f64> {
         let pairs = self.count_pair(previous, entry.id)?;
         if pairs == 0 {
-            return Ok(BACKOFF * entry.probability);
+            return Ok(BACKOFF * self.compute_after_category(previous, entry)?);
         }
         Ok(f64::from(pairs) / f64::from(self.count_entry(previous)?))
+    }
+
+    /// Computes the probability of an entry never met after another. An infinitive
+    /// is more probable when other infinitives were met there.
+    fn compute_after_category(&self, previous: EntryId, entry: &Entry) -> Result<f64> {
+        let Some(category) = &entry.category else {
+            return Ok(entry.probability);
+        };
+        let pairs = f64::from(self.count_category_pair(previous, category.id)?);
+        let usual_pairs = USUAL_CATEGORY_WEIGHT * category.probability;
+        let total = f64::from(self.count_entry(previous)?) + USUAL_CATEGORY_WEIGHT;
+        let probability_after_previous = (pairs + usual_pairs) / total;
+        Ok(probability_after_previous * entry.probability / category.probability)
     }
 
     fn count_entry(&self, id: EntryId) -> Result<u32> {
@@ -109,6 +140,14 @@ impl<'a> Statistics<'a> {
         Ok(count.optional()?.unwrap_or(0))
     }
 
+    fn count_category_pair(&self, first: EntryId, category: CategoryId) -> Result<u32> {
+        let mut query = self
+            .connection
+            .prepare_cached("SELECT count FROM category_pairs WHERE first = ? AND category = ?")?;
+        let count = query.query_row([first.0, category.0], |row| row.get(0));
+        Ok(count.optional()?.unwrap_or(0))
+    }
+
     fn count_triple(&self, first: EntryId, second: EntryId, third: EntryId) -> Result<u32> {
         let mut query = self.connection.prepare_cached(
             "SELECT count FROM triples WHERE first = ? AND second = ? AND third = ?",
@@ -122,12 +161,26 @@ fn read_entry(row: &Row) -> rusqlite::Result<Entry> {
     Ok(Entry {
         id: EntryId(row.get("id")?),
         probability: row.get("probability")?,
+        category: read_category(row)?,
     })
+}
+
+fn read_category(row: &Row) -> rusqlite::Result<Option<EntryCategory>> {
+    let Some(id) = row.get("category")? else {
+        return Ok(None);
+    };
+    let id = CategoryId(id);
+    let probability = row.get("category_probability")?;
+    Ok(Some(EntryCategory { id, probability }))
 }
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+
+    use crate::categories::Category;
     use crate::model::tests::build;
+    use crate::model::{LexiconWord, ModelSources, build_model};
 
     #[test]
     fn score_prefers_a_sequence_met_in_the_sentences() {
@@ -143,5 +196,40 @@ mod tests {
         let never_met = statistics.score(after_va, Some(&find("a"))).unwrap();
 
         assert!(met > never_met);
+    }
+
+    #[test]
+    fn score_uses_the_category_of_a_word_never_met_after_another() {
+        let read = |forms| Category::from_lexique("VER", "", "", forms);
+        let build_word = |category| LexiconWord {
+            frequency: 1.0,
+            categories: [(category, 1.0)].into(),
+            ..LexiconWord::default()
+        };
+        let sources = ModelSources {
+            sentences: vec!["il a mangé, il reste à manger".to_owned()],
+            lexicon: [
+                ("il", Category::from_lexique("PRO:per", "m", "s", "")),
+                ("a", Category::from_lexique("AUX", "", "", "ind:pre:3s;")),
+                ("à", Category::from_lexique("PRE", "", "", "")),
+                ("mangé", read("par:pas;")),
+                ("corrigé", read("par:pas;")),
+                ("manger", read("inf;")),
+                ("corriger", read("inf;")),
+            ]
+            .map(|(text, category)| (text.to_owned(), build_word(category)))
+            .into(),
+            ..ModelSources::default()
+        };
+        let model = build_model(Connection::open_in_memory().unwrap(), &sources).unwrap();
+        let statistics = model.statistics();
+        let find = |text| statistics.find_entry(text).unwrap().unwrap();
+        let score = |previous, text| {
+            let preceding = [Some(find("il").id), Some(find(previous).id)];
+            statistics.score(preceding, Some(&find(text))).unwrap()
+        };
+
+        assert!(score("à", "corriger") > score("a", "corriger"));
+        assert!(score("a", "corrigé") > score("à", "corrigé"));
     }
 }

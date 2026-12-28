@@ -1,7 +1,7 @@
 //! The known words: the French ones, by their text and by their simplified form,
 //! and the English ones, by their text.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::pronunciation::Pronunciation;
@@ -71,8 +71,7 @@ impl<'a> Dictionary<'a> {
     pub fn find_english_probability(&self, word: &str) -> Result<Option<f64>> {
         let mut query = self
             .connection
-            .prepare_cached("SELECT probability FROM english_words WHERE text = ?")
-            .context("the model lacks the English words: build it again")?;
+            .prepare_cached("SELECT probability FROM english_words WHERE text = ?")?;
         Ok(query.query_row([word], |row| row.get(0)).optional()?)
     }
 

@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OpenFlags, Statement, params};
 
+use crate::categories::{Category, CategoryId, find_main_category};
 use crate::counts::{CountedEntry, EntryKind, SequenceCounts, count_sequences};
 use crate::dictionary::Dictionary;
 use crate::graphemes::{Grapheme, compute_probabilities};
@@ -32,6 +33,9 @@ const MIN_ENGLISH_COUNT: u64 = 100;
 /// The French letters that ASCII lacks.
 const FRENCH_LETTERS: &str = "àâæçéèêëîïôœùûüÿ";
 
+/// Changes with the tables, so that a program does not read the model of another
+/// version.
+const MODEL_VERSION: i32 = 1;
 const SCHEMA: &str = "
     CREATE TABLE entries (
         id INTEGER PRIMARY KEY,
@@ -40,8 +44,11 @@ const SCHEMA: &str = "
         form TEXT,
         count INTEGER NOT NULL,
         probability REAL NOT NULL,
-        is_name INTEGER NOT NULL
+        is_name INTEGER NOT NULL,
+        -- NULL for the entries that the lexicon lacks.
+        category INTEGER
     );
+    CREATE TABLE categories (id INTEGER PRIMARY KEY, probability REAL NOT NULL);
     -- The compounds, by the simplified form of their words written together.
     CREATE TABLE compounds (form TEXT, text TEXT, PRIMARY KEY (form, text)) WITHOUT ROWID;
     CREATE TABLE expressions (
@@ -62,6 +69,11 @@ const SCHEMA: &str = "
     CREATE TABLE pairs (
         first INTEGER, second INTEGER, count INTEGER NOT NULL,
         PRIMARY KEY (first, second)
+    ) WITHOUT ROWID;
+    -- How many times a word of a category follows an entry.
+    CREATE TABLE category_pairs (
+        first INTEGER, category INTEGER, count INTEGER NOT NULL,
+        PRIMARY KEY (first, category)
     ) WITHOUT ROWID;
     CREATE TABLE triples (
         first INTEGER, second INTEGER, third INTEGER, count INTEGER NOT NULL,
@@ -85,12 +97,21 @@ impl Model {
                 path.display()
             );
         }
-        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .with_context(|| format!("cannot open the model {}", path.display()))?;
+        let connection = open_read_only(path)?;
+        ensure!(
+            read_version(&connection)? == MODEL_VERSION,
+            "the model {} comes from another version of ortograf: run \"ortograf build\" again",
+            path.display()
+        );
         // Without a transaction, SQLite would lock the file at each query, which
         // takes most of the time of a correction.
         connection.execute_batch("BEGIN")?;
         Ok(Self { connection })
+    }
+
+    /// Tells whether there is a model that `open` can read.
+    pub fn exists(path: &Path) -> Result<bool> {
+        Ok(path.exists() && read_version(&open_read_only(path)?)? == MODEL_VERSION)
     }
 
     pub fn dictionary(&self) -> Dictionary<'_> {
@@ -106,6 +127,15 @@ impl Model {
     }
 }
 
+fn open_read_only(path: &Path) -> Result<Connection> {
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .with_context(|| format!("cannot open the model {}", path.display()))
+}
+
+fn read_version(connection: &Connection) -> Result<i32> {
+    Ok(connection.pragma_query_value(None, "user_version", |row| row.get(0))?)
+}
+
 /// The words of a lexicon. Their order makes the same data always give the same
 /// model.
 pub type Lexicon = BTreeMap<String, LexiconWord>;
@@ -115,6 +145,8 @@ pub struct LexiconWord {
     /// In any unit.
     pub frequency: f64,
     pub pronunciations: BTreeSet<Pronunciation>,
+    /// The frequency of the word in each of its categories.
+    pub categories: BTreeMap<Category, f64>,
 }
 
 /// An English word with its number of occurrences in a set of texts.
@@ -143,7 +175,9 @@ pub fn build_model(mut connection: Connection, sources: &ModelSources) -> Result
     counts.add_words(lexicon.keys());
     let transaction = connection.transaction()?;
     transaction.execute_batch(SCHEMA)?;
+    transaction.pragma_update(None, "user_version", MODEL_VERSION)?;
     insert_entries(&transaction, &counts, lexicon)?;
+    insert_categories(&transaction, lexicon)?;
     insert_compounds(&transaction, &counts.compounds, lexicon)?;
     insert_expressions(&transaction, lexicon)?;
     insert_pronunciations(&transaction, lexicon)?;
@@ -151,6 +185,7 @@ pub fn build_model(mut connection: Connection, sources: &ModelSources) -> Result
     insert_graphemes(&transaction, &compute_probabilities(&sources.graphemes))?;
     insert_pairs(&transaction, &counts.pairs)?;
     insert_triples(&transaction, &counts.triples)?;
+    insert_category_pairs(&transaction)?;
     transaction.execute_batch(INDEXES)?;
     transaction.commit()?;
     Ok(Model { connection })
@@ -250,6 +285,27 @@ impl<'a> EntryProbabilities<'a> {
             + (1.0 - SENTENCES_WEIGHT) * in_lexicon
             + MIN_WORD_PROBABILITY
     }
+}
+
+/// Gives their main category to the entries of the lexicon, and inserts the
+/// probability of each category.
+fn insert_categories(connection: &Connection, lexicon: &Lexicon) -> Result<()> {
+    let mut update = connection.prepare("UPDATE entries SET category = ? WHERE text = ?")?;
+    let mut ids = BTreeMap::new();
+    for (text, word) in lexicon {
+        if let Some(category) = find_main_category(&word.categories) {
+            let next_id = CategoryId(u32::try_from(ids.len())?);
+            let id = *ids.entry(category).or_insert(next_id);
+            update.execute(params![id.0, text])?;
+        }
+    }
+    connection.execute(
+        "INSERT INTO categories (id, probability)
+         SELECT category, sum(probability) FROM entries
+         WHERE category IS NOT NULL GROUP BY category",
+        [],
+    )?;
+    Ok(())
 }
 
 fn insert_compounds(
@@ -357,6 +413,19 @@ fn insert_pairs(connection: &Connection, pairs: &HashMap<[EntryId; 2], u32>) -> 
     Ok(())
 }
 
+/// Counts the categories after each entry.
+fn insert_category_pairs(connection: &Connection) -> Result<()> {
+    connection.execute(
+        "INSERT INTO category_pairs (first, category, count)
+         SELECT pairs.first, entries.category, sum(pairs.count)
+         FROM pairs JOIN entries ON entries.id = pairs.second
+         WHERE entries.category IS NOT NULL
+         GROUP BY pairs.first, entries.category",
+        [],
+    )?;
+    Ok(())
+}
+
 fn insert_triples(connection: &Connection, triples: &HashMap<[EntryId; 3], u32>) -> Result<()> {
     let mut insertion = connection
         .prepare("INSERT INTO triples (first, second, third, count) VALUES (?, ?, ?, ?)")?;
@@ -370,6 +439,8 @@ fn insert_triples(connection: &Connection, triples: &HashMap<[EntryId; 3], u32>)
 
 #[cfg(test)]
 pub mod tests {
+    use tempfile::TempDir;
+
     use super::*;
 
     pub fn build(sentences: &[&str], lexicon: &[(&str, f64)]) -> Model {
@@ -404,5 +475,30 @@ pub mod tests {
             frequency,
             ..LexiconWord::default()
         }
+    }
+
+    #[test]
+    fn open_rejects_the_model_of_another_version() {
+        let directory = TempDir::new().unwrap();
+        let path = directory.path().join("model.sqlite");
+        let connection = Connection::open(&path).unwrap();
+        let sources = ModelSources {
+            sentences: vec!["Oui.".to_owned()],
+            lexicon: [("oui".to_owned(), build_word(1.0))].into(),
+            ..ModelSources::default()
+        };
+        let model = build_model(connection, &sources).unwrap();
+
+        assert!(Model::exists(&path).unwrap());
+        assert!(Model::open(&path).is_ok());
+
+        let other_version = MODEL_VERSION + 1;
+        model
+            .connection
+            .pragma_update(None, "user_version", other_version)
+            .unwrap();
+
+        assert!(!Model::exists(&path).unwrap());
+        assert!(Model::open(&path).is_err());
     }
 }

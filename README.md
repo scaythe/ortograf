@@ -106,11 +106,12 @@ The model is `ortograf/model.sqlite` in the data directory of the user,
 ## Window
 
 The `ortograf-gui` program opens a window that shows the correction of a text
-while it is typed. It needs GNOME. Without a model, it first builds one, as
-`ortograf build` does. The releases only contain the `ortograf` command. To
-compile the window, run `mise run build-gui`, which needs podman and writes the
-program `target/gui/release/ortograf-gui`. To open the window from any
-application, add a custom shortcut for this program in the settings of GNOME.
+while it is typed. It needs GNOME. If the model is missing, or comes from an
+incompatible version of ortograf, the program first builds one, as `ortograf
+build` does. The releases only contain the `ortograf` command. To compile the
+window, run `mise run build-gui`, which needs podman and writes the program
+`target/gui/release/ortograf-gui`. To open the window from any application, add
+a custom shortcut for this program in the settings of GNOME.
 
 - The `Insert` button, or Ctrl+Enter, closes the window and pastes the corrected
   text in the application used before. The first time, GNOME asks for the
@@ -155,7 +156,10 @@ of a word. The correction then uses the rest of the sentence to choose one.
    is, or only adds diacritics, apostrophes or hyphens.
 
    The correction then keeps the most probable sequence of words in each
-   sentence. The probability of a word depends on the two words before it
+   sentence. The probability of a word depends on the two words before it. When
+   a word never follows the previous one in the sentences used to build the
+   model, the correction relies on the grammatical category of the word. For
+   example, an infinitive often follows "à", but almost never "a"
 6. An unknown word that is common in English, such as "layer", can stay as it
    is. The more frequent it is in English, the more likely it is to stay. An
    English word that is also a French word without its diacritics, such as

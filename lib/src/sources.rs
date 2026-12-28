@@ -11,6 +11,7 @@ use bzip2::read::MultiBzDecoder;
 use regex::{Captures, Regex};
 use tempfile::TempDir;
 
+use crate::categories::Category;
 use crate::documentation::{convert_asciidoc, extract_sentences};
 use crate::graphemes::{Grapheme, split_graphemes};
 use crate::model::{EnglishWord, Lexicon, LexiconWord, ModelSources};
@@ -19,6 +20,10 @@ use crate::pronunciation::Pronunciation;
 const LEXICON_URL: &str = "https://www.lexique.org/databases/Lexique383/Lexique383.tsv";
 const WORD_COLUMN: &str = "ortho";
 const PHONEMES_COLUMN: &str = "phon";
+const PART_OF_SPEECH_COLUMN: &str = "cgram";
+const GENDER_COLUMN: &str = "genre";
+const NUMBER_COLUMN: &str = "nombre";
+const VERB_FORMS_COLUMN: &str = "infover";
 /// Occurrences per million words of film subtitles.
 const FILMS_FREQUENCY_COLUMN: &str = "freqfilms2";
 /// Occurrences per million words of books.
@@ -232,6 +237,9 @@ fn parse_lexicon(mut content: impl BufRead) -> Result<Lexicon> {
         let word = lexicon.entry(text).or_default();
         word.frequency += described.frequency;
         word.pronunciations.extend(described.pronunciations);
+        for (category, frequency) in described.categories {
+            *word.categories.entry(category).or_default() += frequency;
+        }
     }
     Ok(lexicon)
 }
@@ -240,6 +248,10 @@ fn parse_lexicon(mut content: impl BufRead) -> Result<Lexicon> {
 struct LexiconColumns {
     word: usize,
     phonemes: usize,
+    part_of_speech: usize,
+    gender: usize,
+    number: usize,
+    verb_forms: usize,
     films_frequency: usize,
     books_frequency: usize,
 }
@@ -249,22 +261,37 @@ impl LexiconColumns {
         Ok(Self {
             word: find_column(header, WORD_COLUMN)?,
             phonemes: find_column(header, PHONEMES_COLUMN)?,
+            part_of_speech: find_column(header, PART_OF_SPEECH_COLUMN)?,
+            gender: find_column(header, GENDER_COLUMN)?,
+            number: find_column(header, NUMBER_COLUMN)?,
+            verb_forms: find_column(header, VERB_FORMS_COLUMN)?,
             films_frequency: find_column(header, FILMS_FREQUENCY_COLUMN)?,
             books_frequency: find_column(header, BOOKS_FREQUENCY_COLUMN)?,
         })
     }
 
-    /// Returns the word of a line, with its pronunciation, and its frequency in
-    /// films and in books together.
+    /// Returns the word of a line, with its pronunciation, its category, and its
+    /// frequency in films and in books together.
     fn read_line(&self, line: &str) -> Result<(String, LexiconWord)> {
         let films_frequency: f64 = read_field(line, self.films_frequency)?.parse()?;
         let books_frequency: f64 = read_field(line, self.books_frequency)?.parse()?;
         let phonemes = read_field(line, self.phonemes)?;
+        let frequency = films_frequency + books_frequency;
         let word = LexiconWord {
-            frequency: films_frequency + books_frequency,
+            frequency,
             pronunciations: [Pronunciation::from_lexique(phonemes)].into(),
+            categories: [(self.read_category(line)?, frequency)].into(),
         };
         Ok((join_ligature(read_field(line, self.word)?), word))
+    }
+
+    fn read_category(&self, line: &str) -> Result<Category> {
+        Ok(Category::from_lexique(
+            read_field(line, self.part_of_speech)?,
+            read_field(line, self.gender)?,
+            read_field(line, self.number)?,
+            read_field(line, self.verb_forms)?,
+        ))
     }
 }
 
@@ -340,13 +367,21 @@ mod tests {
 
     #[test]
     fn parse_lexicon_joins_the_lines_of_a_word() {
-        let content = "ortho\tphon\tfreqfilms2\tfreqlivres\nplus\tply\t1\t2\nplus\tplys\t3\t4.5\n";
+        let content = "ortho\tphon\tcgram\tgenre\tnombre\tfreqfilms2\tfreqlivres\tinfover\n\
+             plus\tply\tADV\t\t\t1\t2\t\n\
+             plus\tplys\tNOM\tm\ts\t3\t4.5\t\n\
+             plus\tplys\tADV\t\t\t1\t0\t\n";
 
         let actual = parse_lexicon(content.as_bytes()).unwrap();
 
         let expected = LexiconWord {
-            frequency: 10.5,
+            frequency: 11.5,
             pronunciations: ["ply", "plys"].map(Pronunciation::from_lexique).into(),
+            categories: [
+                (Category::from_lexique("ADV", "", "", ""), 4.0),
+                (Category::from_lexique("NOM", "m", "s", ""), 7.5),
+            ]
+            .into(),
         };
         assert_eq!(actual, Lexicon::from([("plus".to_owned(), expected)]));
     }

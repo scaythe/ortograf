@@ -160,6 +160,7 @@ mod tests {
         let word = LexiconWord {
             frequency: 1.0,
             pronunciations: [Pronunciation::from_lexique(&sounds)].into(),
+            ..LexiconWord::default()
         };
         (letters.collect(), word)
     }
