@@ -1,12 +1,17 @@
 //! Downloads the public data that the model is built from.
 
+use std::fs;
 use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::LazyLock;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use bzip2::read::MultiBzDecoder;
 use regex::{Captures, Regex};
+use tempfile::TempDir;
 
+use crate::documentation::{convert_asciidoc, extract_sentences};
 use crate::graphemes::Grapheme;
 use crate::model::{EnglishWord, Lexicon, LexiconWord};
 use crate::pronunciation::Pronunciation;
@@ -32,6 +37,42 @@ const GRAPHEMES_COLUMN: &str = "assoc";
 const SENTENCES_URL: &str =
     "https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences.tsv.bz2";
 
+/// The technical documentation in French.
+const DOCUMENTATIONS: [Documentation; 3] = [
+    Documentation {
+        repository: "https://github.com/mdn/translated-content",
+        commit: "9c400d84f38c27f038095a23c8acc3c845d0958c",
+        directory: "files/fr",
+        markup: Markup::Markdown,
+    },
+    Documentation {
+        repository: "https://github.com/kubernetes/website",
+        commit: "5867f9a2f58e5d4652b239980d66e1a9b2bf7468",
+        directory: "content/fr",
+        markup: Markup::Markdown,
+    },
+    Documentation {
+        repository: "https://github.com/progit/progit2-fr",
+        commit: "cc9be1ce5a6d52a6652fcf835be315377e2adabc",
+        directory: "book",
+        markup: Markup::AsciiDoc,
+    },
+];
+
+/// A directory of a Git repository that holds texts in French.
+struct Documentation {
+    repository: &'static str,
+    commit: &'static str,
+    directory: &'static str,
+    markup: Markup,
+}
+
+#[derive(Clone, Copy)]
+enum Markup {
+    Markdown,
+    AsciiDoc,
+}
+
 /// The words of the English subtitles of films, with their count.
 const ENGLISH_WORDS_URL: &str = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/\
      525f9b560de45753a5ea01069454e72e9aa541c6/content/2018/en/en_full.txt";
@@ -52,6 +93,101 @@ pub fn fetch_sentences() -> Result<Vec<String>> {
     parse_sentences(BufReader::new(MultiBzDecoder::new(download(
         SENTENCES_URL,
     )?)))
+}
+
+/// Downloads the sentences of the technical documentation, with Git.
+pub fn fetch_documentation_sentences() -> Result<Vec<String>> {
+    let mut sentences = Vec::new();
+    for documentation in &DOCUMENTATIONS {
+        sentences.extend(fetch_documentation(documentation)?);
+    }
+    Ok(sentences)
+}
+
+fn fetch_documentation(documentation: &Documentation) -> Result<Vec<String>> {
+    let clone = TempDir::new()?;
+    clone_directory(documentation, clone.path())?;
+    read_documentation(documentation, clone.path())
+}
+
+/// Clones the directory of a documentation, without the rest of the repository
+/// nor its history.
+fn clone_directory(documentation: &Documentation, clone: &Path) -> Result<()> {
+    let Documentation {
+        repository,
+        commit,
+        directory,
+        ..
+    } = documentation;
+    run_git(clone, &["init", "--quiet"])?;
+    run_git(clone, &["remote", "add", "origin", repository])?;
+    run_git(clone, &["sparse-checkout", "set", directory])?;
+    run_git(
+        clone,
+        &[
+            "fetch",
+            "--quiet",
+            "--depth=1",
+            "--filter=blob:none",
+            "origin",
+            commit,
+        ],
+    )?;
+    run_git(clone, &["checkout", "--quiet", "FETCH_HEAD"])
+}
+
+fn run_git(directory: &Path, arguments: &[&str]) -> Result<()> {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(arguments)
+        .status()
+        .context("cannot run git")?;
+    ensure!(status.success(), "git {} failed", arguments.join(" "));
+    Ok(())
+}
+
+fn read_documentation(documentation: &Documentation, clone: &Path) -> Result<Vec<String>> {
+    let mut sentences = Vec::new();
+    let extension = documentation.markup.extension();
+    for path in list_files(&clone.join(documentation.directory), extension)? {
+        sentences.extend(read_sentences(&path, documentation.markup)?);
+    }
+    Ok(sentences)
+}
+
+fn read_sentences(path: &Path, markup: Markup) -> Result<Vec<String>> {
+    let content = fs::read_to_string(path)?;
+    Ok(match markup {
+        Markup::Markdown => extract_sentences(&content),
+        Markup::AsciiDoc => extract_sentences(&convert_asciidoc(&content)),
+    })
+}
+
+impl Markup {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::AsciiDoc => "asc",
+        }
+    }
+}
+
+/// Lists the files of a directory and of its subdirectories that have this
+/// extension, in a stable order.
+fn list_files(directory: &Path, extension: &str) -> Result<Vec<PathBuf>> {
+    let entries = fs::read_dir(directory)?.map(|entry| Ok(entry?.path()));
+    let mut paths = entries.collect::<Result<Vec<_>>>()?;
+    paths.sort();
+    let mut files = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            files.extend(list_files(&path, extension)?);
+        } else if path.extension().is_some_and(|found| found == extension) {
+            files.push(path);
+        }
+    }
+    Ok(files)
 }
 
 /// Downloads the English words of FrequencyWords.

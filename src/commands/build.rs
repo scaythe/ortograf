@@ -6,18 +6,21 @@ use std::process;
 
 use anyhow::{Context, Result};
 use ortograf::model::{ModelSources, build_model};
-use ortograf::sources::{fetch_english_words, fetch_graphemes, fetch_lexicon, fetch_sentences};
+use ortograf::sources::{
+    fetch_documentation_sentences, fetch_english_words, fetch_graphemes, fetch_lexicon,
+    fetch_sentences,
+};
 use rusqlite::Connection;
 
 use crate::files::find_model_path;
 
 pub fn build() -> Result<()> {
     let path = find_model_path()?;
-    eprintln!("Downloading the lexicon, the graphemes, the sentences and the English words…");
+    eprintln!("Downloading the data…");
     let sources = ModelSources {
         lexicon: fetch_lexicon()?,
         graphemes: fetch_graphemes()?,
-        sentences: fetch_sentences()?,
+        sentences: [fetch_sentences()?, fetch_documentation_sentences()?].concat(),
         english_words: fetch_english_words()?,
     };
     eprintln!("Building the model…");

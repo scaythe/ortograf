@@ -76,8 +76,8 @@ that can close the quote, and the rest of the quoted text may be corrected.
 Install the tools of `mise.toml` with `mise install`. Then `mise run install`
 compiles the `ortograf` command, and installs it with cargo.
 
-- `ortograf build` downloads the public data and builds the model. The other
-  commands need it
+- `ortograf build` downloads the public data, partly with Git, and builds the
+  model. The other commands need this model
 - `ortograf correct [FILE]` corrects a file, or the standard input, and writes
   the result to the standard output
   - `--format` chooses the format of the result: `markdown`, the default,
@@ -155,9 +155,8 @@ of a word. The correction then uses the rest of the sentence to choose one.
   correction can choose the wrong one
 - A name that is also a common word, such as "Pierre", does not get its capital
 - An English or technical word can be replaced by a French one that is spelled
-  or sounds like it, such as "git" by "gît" and "commits" by "commis", when the
-  French word is much more frequent. To prevent this, mark the word or add it to
-  the settings
+  or sounds like it, such as "toml" by "ton", when the model has no better word
+  for the sentence. To prevent this, mark the word or add it to the settings
 
 ## Development
 
@@ -178,6 +177,12 @@ The model is built from these public sources, each under its own license:
 - The English words of
   [FrequencyWords](https://github.com/hermitdave/FrequencyWords), with their
   frequency in the subtitles of films, under CC BY-SA 4.0
+- The French sentences of technical documentation:
+  - [MDN Web Docs](https://github.com/mdn/translated-content), under CC BY-SA
+    2.5
+  - [Kubernetes](https://github.com/kubernetes/website), under CC BY 4.0
+  - [Pro Git](https://github.com/progit/progit2-fr), under CC BY-NC-SA 3.0,
+    which forbids commercial use
 
 ## License
 

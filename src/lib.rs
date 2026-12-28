@@ -13,6 +13,7 @@ pub mod capitals;
 pub mod choice;
 mod counts;
 pub mod dictionary;
+mod documentation;
 mod elision;
 pub mod evaluation;
 pub mod graphemes;
