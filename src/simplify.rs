@@ -4,7 +4,7 @@
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::tokens::{Token, TokenKind};
+use crate::tokens::{Token, TokenKind, tokenize};
 use crate::words::normalize_word;
 
 /// Letters that are simplified when doubled. A double s stays, because it does
@@ -43,6 +43,16 @@ impl SimplifiedForm {
             .map(|word| Self::of(word.text).0.replace('\'', ""))
             .collect();
         Self::of(&joined)
+    }
+
+    /// Simplifies each word of an expression, such as "a priori". Spaces separate
+    /// the words, which can be compounds.
+    pub fn of_expression<'a>(words: impl IntoIterator<Item = &'a str>) -> Self {
+        let forms: Vec<String> = words
+            .into_iter()
+            .map(|word| Self::of_compound(&tokenize(word)).0)
+            .collect();
+        Self(forms.join(" "))
     }
 
     /// Returns what follows an elided word, such as the "l" of "l'homme", at the

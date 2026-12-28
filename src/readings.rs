@@ -15,6 +15,9 @@ use crate::tokens::{HYPHEN, Token, TokenKind, tokenize};
 use crate::words::{capitalize, copy_style, normalize_word};
 
 const SINGLE_SPACE: &str = " ";
+/// The number of words of the longest expressions of Lexique, such as "fur et à
+/// mesure".
+const MAX_EXPRESSION_WORDS: usize = 4;
 
 /// A token with its readings. There is at least one, and a single one is
 /// certain.
@@ -96,19 +99,91 @@ struct ReadingFinder<'a> {
 
 impl ReadingFinder<'_> {
     fn read_sentence<'t>(&self, sentence: &[Token<'t>]) -> Result<Vec<TokenReadings<'t>>> {
-        let read = |(index, token): (usize, &Token<'t>)| {
-            let readings = match token.kind {
-                TokenKind::Space => self.read_space(sentence, index)?,
-                TokenKind::Word => self.read_word(sentence, index)?,
-                TokenKind::Mark => vec![keep(token.text)],
-                TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => {
-                    vec![keep_verbatim(token.text)]
+        let mut readings: Vec<TokenReadings> = Vec::with_capacity(sentence.len());
+        while readings.len() < sentence.len() {
+            let index = readings.len();
+            match self.read_expression(sentence, index)? {
+                Some(expression) => readings.extend(expression),
+                None => readings.push(self.read_token(sentence, index)?),
+            }
+        }
+        Ok(readings)
+    }
+
+    /// Returns the only reading of each token of the longest expression that
+    /// starts at this one, such as "sine qua non".
+    fn read_expression<'t>(
+        &self,
+        sentence: &[Token<'t>],
+        index: usize,
+    ) -> Result<Option<Vec<TokenReadings<'t>>>> {
+        let typed = find_separate_words(sentence, index);
+        for count in (2..=typed.len()).rev() {
+            if let Some(words) = self.find_expression(&typed[..count])? {
+                let tokens = &sentence[index..index + 2 * count - 1];
+                return Ok(Some(self.write_expression(tokens, &words)?));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Returns the words of the most frequent expression that these typed words
+    /// can stand for.
+    fn find_expression(&self, typed: &[&str]) -> Result<Option<Vec<String>>> {
+        if typed
+            .iter()
+            .any(|word| self.find_imposed_reading(word).is_some())
+        {
+            return Ok(None);
+        }
+        let form = SimplifiedForm::of_expression(typed.iter().copied());
+        let expressions = self.dictionary.find_expressions(&form)?;
+        let split = |text: &String| text.split(' ').map(str::to_owned).collect();
+        Ok(expressions
+            .iter()
+            .map(split)
+            .find(|words: &Vec<String>| has_typed_diacritics(typed, words)))
+    }
+
+    /// Writes an expression in the place of its tokens, which are words with a
+    /// space between them.
+    fn write_expression<'t>(
+        &self,
+        tokens: &[Token<'t>],
+        words: &[String],
+    ) -> Result<Vec<TokenReadings<'t>>> {
+        let mut words = words.iter();
+        let write = |token: &Token<'t>| {
+            let reading = match token.kind {
+                TokenKind::Space => keep_space(token.text),
+                TokenKind::Word
+                | TokenKind::Verbatim
+                | TokenKind::Italic
+                | TokenKind::Code
+                | TokenKind::Mark => {
+                    let word = words.next().expect("the expression has as many words");
+                    self.write_reading(token.text, word, Origin::Spelling)?
                 }
             };
-            let token = *token;
-            Ok(TokenReadings { token, readings })
+            Ok(TokenReadings {
+                token: *token,
+                readings: vec![reading],
+            })
         };
-        sentence.iter().enumerate().map(read).collect()
+        tokens.iter().map(write).collect()
+    }
+
+    fn read_token<'t>(&self, sentence: &[Token<'t>], index: usize) -> Result<TokenReadings<'t>> {
+        let token = sentence[index];
+        let readings = match token.kind {
+            TokenKind::Space => self.read_space(sentence, index)?,
+            TokenKind::Word => self.read_word(sentence, index)?,
+            TokenKind::Mark => vec![keep(token.text)],
+            TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => {
+                vec![keep_verbatim(token.text)]
+            }
+        };
+        Ok(TokenReadings { token, readings })
     }
 
     /// A space between two words can stand for the hyphen of a compound.
@@ -267,6 +342,37 @@ impl ReadingFinder<'_> {
     }
 }
 
+/// Returns the words from this one that only spaces separate. A punctuation mark
+/// can follow the last one.
+fn find_separate_words<'t>(sentence: &[Token<'t>], index: usize) -> Vec<&'t str> {
+    let mut words = vec![];
+    if is_joined(sentence, index) {
+        return words;
+    }
+    for group in sentence[index..]
+        .split(Token::is_space)
+        .take(MAX_EXPRESSION_WORDS)
+    {
+        match group {
+            [word] if word.kind == TokenKind::Word => words.push(word.text),
+            [word, next, ..] if word.kind == TokenKind::Word && !next.is_word_or_hyphen() => {
+                words.push(word.text);
+                break;
+            }
+            _ => break,
+        }
+    }
+    words
+}
+
+/// Tells whether the words of an expression have all the diacritics of the typed
+/// ones.
+fn has_typed_diacritics(typed: &[&str], words: &[String]) -> bool {
+    let has_them =
+        |(typed, word): (&&str, &String)| !has_diacritics(typed) || lacks_only_marks(typed, word);
+    typed.iter().zip(words).all(has_them)
+}
+
 /// Tells whether a word has a capital that the start of the sentence does not
 /// explain.
 fn can_be_name(sentence: &[Token], index: usize) -> bool {
@@ -282,6 +388,13 @@ fn join_compound(sentence: &[Token], index: usize) -> String {
     let start = index - sentence[..index].iter().rev().take_while(is_part).count();
     let parts = sentence[start..].iter().take_while(is_part);
     parts.map(|token| token.text).collect()
+}
+
+/// Tells whether a hyphen joins a word to another.
+fn is_joined(sentence: &[Token], index: usize) -> bool {
+    let is_hyphen = |token: &Token| token.text == HYPHEN;
+    sentence[..index].last().is_some_and(is_hyphen)
+        || sentence.get(index + 1).is_some_and(is_hyphen)
 }
 
 /// Reads a text as it is.
@@ -407,6 +520,54 @@ mod tests {
     }
 
     #[test]
+    fn find_readings_recognizes_the_longest_expression() {
+        let words = [
+            "deux",
+            "sine",
+            "qu'à",
+            "à",
+            "a priori",
+            "à priori",
+            "deus ex machina",
+            "sine qua",
+            "sine qua non",
+            "fur et à mesure",
+        ];
+        let model = build(&["Oui."], &words.map(|word| (word, 1.0)));
+        let cases = [
+            ("un deus ex machina.", "deus", "deus"),
+            ("sine qa non", "qa", "qua"),
+            ("fur et a mesure", "a", "à"),
+            ("A priori", "A", "A"),
+            ("à priori", "à", "à"),
+            ("a\npriori", "a", "a"),
+        ];
+
+        for (text, typed, expected) in cases {
+            let actual = find_texts(text, typed, &model);
+
+            assert_eq!(actual, [expected], "{text}");
+        }
+    }
+
+    #[test]
+    fn find_readings_ignores_an_expression_that_other_tokens_cut() {
+        let words = ["deux", "deus ex", "deus ex machina"];
+        let model = build(&["Oui."], &words.map(|word| (word, 1.0)));
+
+        for text in [
+            "deus, ex machina",
+            "deus (ex machina)",
+            "deus ex-machina",
+            "non-deus ex",
+        ] {
+            let actual = find_texts(text, "deus", &model);
+
+            assert_eq!(actual, ["deux", "deus"], "{text}");
+        }
+    }
+
+    #[test]
     fn find_readings_keeps_a_foreign_compound_in_the_whole_text() {
         let model = build(&["Oui."], &[("dév", 1.0)]);
         let cases: [(&str, &[&str]); 4] = [
@@ -421,6 +582,15 @@ mod tests {
 
             assert_eq!(actual, expected, "{text}");
         }
+    }
+
+    #[test]
+    fn find_readings_keeps_a_foreign_word_in_an_expression() {
+        let model = build(&["Oui."], &[("persona non grata", 1.0)]);
+
+        let actual = find_texts("_persona et persona non grata", "persona", &model);
+
+        assert_eq!(actual, ["persona"]);
     }
 
     /// Returns the texts that a typed word of a text can stand for.

@@ -13,7 +13,7 @@ use crate::pronouncer::{GraphemeId, Pronouncer, write_context};
 use crate::pronunciation::Pronunciation;
 use crate::simplify::SimplifiedForm;
 use crate::statistics::{EntryId, Statistics};
-use crate::tokens::tokenize;
+use crate::tokens::{HYPHEN, tokenize};
 
 /// A word of the sentences that the lexicon lacks is known from this count on.
 /// Rarer ones are often misspelled.
@@ -38,6 +38,9 @@ const SCHEMA: &str = "
     );
     -- The compounds, by the simplified form of their words written together.
     CREATE TABLE compounds (form TEXT, text TEXT, PRIMARY KEY (form, text)) WITHOUT ROWID;
+    CREATE TABLE expressions (
+        form TEXT, text TEXT, frequency REAL NOT NULL, PRIMARY KEY (form, text)
+    ) WITHOUT ROWID;
     CREATE TABLE pronunciations (
         pronunciation TEXT, text TEXT, PRIMARY KEY (pronunciation, text)
     ) WITHOUT ROWID;
@@ -124,6 +127,7 @@ pub fn build_model(mut connection: Connection, sources: &ModelSources) -> Result
     transaction.execute_batch(SCHEMA)?;
     insert_entries(&transaction, &counts, lexicon)?;
     insert_compounds(&transaction, &counts.compounds, lexicon)?;
+    insert_expressions(&transaction, lexicon)?;
     insert_pronunciations(&transaction, lexicon)?;
     insert_graphemes(&transaction, &compute_probabilities(&sources.graphemes))?;
     insert_pairs(&transaction, &counts.pairs)?;
@@ -245,6 +249,22 @@ fn insert_compounds(
 /// "aujourd'hui" do.
 fn is_compound(word: &str) -> bool {
     !word.contains(char::is_whitespace) && tokenize(word).len() > 1
+}
+
+/// Inserts the entries of the lexicon that hold words separated by spaces. The
+/// compounds have to be inserted before: "week end" is left out, because
+/// "week-end" is one of them.
+fn insert_expressions(connection: &Connection, lexicon: &Lexicon) -> Result<()> {
+    let mut insertion = connection.prepare(
+        "INSERT INTO expressions (form, text, frequency)
+         SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM compounds WHERE text = ?)",
+    )?;
+    for (text, word) in lexicon.iter().filter(|(text, _)| text.contains(' ')) {
+        let form = SimplifiedForm::of_expression(text.split(' '));
+        let compound = text.replace(' ', HYPHEN);
+        insertion.execute(params![form.as_str(), text, word.frequency, compound])?;
+    }
+    Ok(())
 }
 
 fn insert_pronunciations(connection: &Connection, lexicon: &Lexicon) -> Result<()> {

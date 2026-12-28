@@ -49,6 +49,15 @@ impl<'a> Dictionary<'a> {
         )
     }
 
+    /// Returns the expressions of several words separated by spaces, such as
+    /// "a priori", that have this simplified form. The most frequent comes first.
+    pub fn find_expressions(&self, form: &SimplifiedForm) -> Result<Vec<String>> {
+        self.find_texts(
+            "SELECT text FROM expressions WHERE form = ? ORDER BY frequency DESC, text",
+            form.as_str(),
+        )
+    }
+
     pub fn find_by_pronunciation(&self, pronunciation: &Pronunciation) -> Result<Vec<String>> {
         self.find_texts(
             "SELECT text FROM pronunciations WHERE pronunciation = ? ORDER BY text",
@@ -92,6 +101,35 @@ mod tests {
         let model = build(&["etre", "etre", "etre", "etre"], &[("être", 1.0)]);
 
         assert!(!model.dictionary().contains("etre").unwrap());
+    }
+
+    #[test]
+    fn find_expressions_sorts_the_expressions_by_frequency() {
+        let lexicon = [("à priori", 1.0), ("a priori", 2.0), ("priori", 3.0)];
+        let model = build(&["Oui."], &lexicon);
+        let form = SimplifiedForm::of_expression(["a", "priori"]);
+
+        let actual = model.dictionary().find_expressions(&form).unwrap();
+
+        assert_eq!(actual, ["a priori", "à priori"]);
+    }
+
+    #[test]
+    fn find_expressions_ignores_the_ones_that_a_hyphen_can_join() {
+        let lexicon = [
+            ("week end", 1.0),
+            ("week-end", 2.0),
+            ("champs élysées", 1.0),
+        ];
+        let model = build(&["champs-élysées"; 3], &lexicon);
+
+        for words in [["week", "end"], ["champs", "élysées"]] {
+            let form = SimplifiedForm::of_expression(words);
+
+            let actual = model.dictionary().find_expressions(&form).unwrap();
+
+            assert!(actual.is_empty(), "{words:?}");
+        }
     }
 
     #[test]

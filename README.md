@@ -100,9 +100,11 @@ file is optional, and `config.example.toml` is an example of it.
    acronyms stay as they are
 2. An abbreviation of the settings is replaced by its full text, and a word of
    the settings gets the spelling that it has there
-3. A known word typed with diacritics, such as "où", stays as it is. So does a
+3. An expression of the lexicon typed as separate words, such as "sine qua non",
+   is corrected as a whole
+4. A known word typed with diacritics, such as "où", stays as it is. So does a
    known word with a capital inside a sentence, which can be a name
-4. For each other word, the model lists the readings with the same simplified
+5. For each other word, the model lists the readings with the same simplified
    spelling. A reading is a word, several words joined by a hyphen, or a word
    after an elided one such as "l'". When no reading has this spelling, the
    model guesses the most probable pronunciations of the typed word in French,
@@ -110,11 +112,11 @@ file is optional, and `config.example.toml` is an example of it.
    inside a sentence only gets diacritics, apostrophes or hyphens. The
    correction then keeps the most probable sequence of words in each sentence.
    The probability of a word depends on the two words before it
-5. A typed word that exists is replaced only by a word that is much more
+6. A typed word that exists is replaced only by a word that is much more
    probable. The difference must be greater for a word with other letters, such
    as "salle" for "sale", than for a word with other accents, such as "passé"
    for "passe"
-6. The first word of each sentence and of each paragraph gets a capital. After a
+7. The first word of each sentence and of each paragraph gets a capital. After a
    line that ends with a comma or a colon, such as the greeting of a letter, the
    first word stays as it is. So does the first word of a list item or of a
    title
