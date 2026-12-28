@@ -1,0 +1,60 @@
+name: Release
+run-name: Release ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, such as 0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check-version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check that the release starts from main
+        run: test "$GITHUB_REF" = refs/heads/main
+      - name: Check the form of the version
+        run: '[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check that the version is new
+        run: |
+          tags=$(git ls-remote origin "refs/tags/v$VERSION")
+          test -z "$tags"
+
+  check:
+    needs: check-version
+    uses: ./.github/workflows/check.yml
+
+  publish:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      ORTOGRAF_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          # The tools of a release do not come from a cache that another run wrote.
+          cache: false
+      - name: Install the C compiler of musl
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+      - run: mise run package
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$ORTOGRAF_VERSION" target/*.tar.gz --target "$GITHUB_SHA" --generate-notes

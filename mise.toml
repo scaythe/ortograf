@@ -1,15 +1,20 @@
 [tools]
+# arbitre checks the scripts of the workflows with shellcheck.
+arbitre = "3.2.0"
 dprint = "0.66.1"
-rust = "1.99.0"
+# The default profile has clippy and rustfmt.
+rust = { version = "1.99.0", profile = "default" }
+shellcheck = "0.11.0"
 
 [tasks.fmt]
 description = "Formats the files with dprint, and the Rust files with rustfmt"
 run = "dprint fmt"
 
 [tasks.lint]
-description = "Checks the Rust code with clippy, and the format of the files"
+description = "Checks the Rust code with clippy, the workflows with arbitre, and the format of the files"
 run = [
   "cargo clippy --all-targets -- --deny warnings",
+  "arbitre",
   "dprint check",
 ]
 
@@ -20,3 +25,13 @@ run = "cargo test"
 [tasks.install]
 description = "Installs the ortograf command with cargo"
 run = "cargo install --path . --locked"
+
+# With musl, the command does not depend on the libraries of the system. The
+# compilation needs musl-gcc.
+[tasks.package]
+description = "Compiles the ortograf command for the releases, and writes its archive in target"
+run = [
+  "rustup target add x86_64-unknown-linux-musl",
+  "cargo build --release --locked --target x86_64-unknown-linux-musl",
+  "tar --create --gzip --file target/ortograf-x86_64-unknown-linux-musl.tar.gz LICENSE README.md --directory target/x86_64-unknown-linux-musl/release ortograf",
+]

@@ -73,8 +73,11 @@ that can close the quote, and the rest of the quoted text may be corrected.
 
 ## Usage
 
-Install the tools of `mise.toml` with `mise install`. Then `mise run install`
-compiles the `ortograf` command, and installs it with cargo.
+On Linux x86-64, run `mise use --global github:scaythe/ortograf` to install the
+latest release with [mise](https://mise.jdx.dev).
+
+To compile the `ortograf` command instead, install the tools of `mise.toml` with
+`mise install`. Then `mise run install` compiles it and installs it with cargo.
 
 - `ortograf build` downloads the public data, partly with Git, and builds the
   model. The other commands need this model
@@ -161,8 +164,15 @@ of a word. The correction then uses the rest of the sentence to choose one.
 ## Development
 
 The correction can also be used as a library, and `src/lib.rs` lists its steps.
-`mise run test` runs the tests. `mise run lint` runs clippy on the code, and
-checks the format of the files. `mise run fmt` formats the files.
+`mise run test` runs the tests. `mise run lint` runs clippy on the code and
+arbitre on the workflows, and checks the format of the files. `mise run fmt`
+formats the files.
+
+To publish a release, run the "Release" workflow from the Actions tab of GitHub,
+and give it the version, such as `0.1.0`. It checks the code, compiles the
+command, then creates the release and its tag. The sources do not hold the
+version, so a command compiled without this workflow gives `development` as its
+version.
 
 ## Data
 
