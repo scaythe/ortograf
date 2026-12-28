@@ -27,15 +27,6 @@ enum Expansion {
     Texts(Vec<String>),
 }
 
-impl Expansion {
-    fn into_texts(self) -> Vec<String> {
-        match self {
-            Self::Text(text) => vec![text],
-            Self::Texts(texts) => texts,
-        }
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct Settings {
     words: HashMap<String, String>,
@@ -102,6 +93,15 @@ fn parse_abbreviation(
         "the abbreviation \"{abbreviation}\" has no text"
     );
     Ok((normalize_word(&abbreviation), texts))
+}
+
+impl Expansion {
+    fn into_texts(self) -> Vec<String> {
+        match self {
+            Self::Text(text) => vec![text],
+            Self::Texts(texts) => texts,
+        }
+    }
 }
 
 #[cfg(test)]

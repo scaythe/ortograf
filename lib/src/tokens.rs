@@ -21,7 +21,7 @@ static PIECE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}+['’]?|\d+|
 
 const SURROUNDING_PUNCTUATION: &str = "()[]«»“”\"'’,;:.!?…*";
 pub const HYPHEN: &str = "-";
-const APOSTROPHES: [char; 2] = ['\'', '’'];
+pub(crate) const APOSTROPHES: [char; 2] = ['\'', '’'];
 
 const ITALIC_MARKER: char = '_';
 const CODE_MARKER: char = '`';

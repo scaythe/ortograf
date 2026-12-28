@@ -189,7 +189,8 @@ fn sort_guesses(probabilities: BTreeMap<Pronunciation, f64>) -> Vec<Guess> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{LexiconWord, Model, ModelSources, build_model};
+    use crate::model::tests::build_word;
+    use crate::model::{Model, ModelSources, build_model};
 
     #[test]
     fn guess_sorts_the_pronunciations_by_probability() {
@@ -216,13 +217,9 @@ mod tests {
         let read = |letters, sounds| Grapheme::from_lexique(letters, sounds);
         let soft = vec![read("ch", "S"), read("a", "a")];
         let hard = vec![read("ch", "k"), read("a", "a")];
-        let word = LexiconWord {
-            frequency: 1.0,
-            ..LexiconWord::default()
-        };
         let sources = ModelSources {
             sentences: vec!["Oui.".to_owned()],
-            lexicon: [("oui".to_owned(), word)].into(),
+            lexicon: [("oui".to_owned(), build_word(1.0))].into(),
             graphemes: [vec![hard; 3], vec![soft; 9]].concat(),
             ..ModelSources::default()
         };

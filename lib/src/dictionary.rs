@@ -76,8 +76,8 @@ impl<'a> Dictionary<'a> {
         Ok(query.query_row([word], |row| row.get(0)).optional()?)
     }
 
-    fn find_texts(&self, query: &str, key: &str) -> Result<Vec<String>> {
-        let mut query = self.connection.prepare_cached(query)?;
+    fn find_texts(&self, sql: &str, key: &str) -> Result<Vec<String>> {
+        let mut query = self.connection.prepare_cached(sql)?;
         let texts = query.query_map([key], |row| row.get("text"))?;
         Ok(texts.collect::<Result<_, _>>()?)
     }

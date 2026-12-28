@@ -12,7 +12,7 @@ use crate::pronunciation::{SimilarText, find_by_pronunciation};
 use crate::settings::Settings;
 use crate::simplify::{SimplifiedForm, has_diacritics, lacks_only_diacritics, lacks_only_marks};
 use crate::spelling::find_by_spelling;
-use crate::tokens::{HYPHEN, Token, TokenKind, tokenize};
+use crate::tokens::{APOSTROPHES, HYPHEN, Token, TokenKind, tokenize};
 use crate::words::{capitalize, copy_style, normalize_word};
 
 /// The elided words that can come before a noun.
@@ -484,7 +484,7 @@ fn can_be_name(sentence: &[Token], index: usize) -> bool {
 /// Returns the word at this position with the words that hyphens join to it. An
 /// elided word before them, such as "l'", is left out.
 fn join_compound(sentence: &[Token], index: usize) -> String {
-    let is_part = |token: &&Token| token.is_word_or_hyphen() && !token.text.ends_with(['\'', '’']);
+    let is_part = |token: &&Token| token.is_word_or_hyphen() && !token.text.ends_with(APOSTROPHES);
     let start = index - sentence[..index].iter().rev().take_while(is_part).count();
     let parts = sentence[start..].iter().take_while(is_part);
     parts.map(|token| token.text).collect()

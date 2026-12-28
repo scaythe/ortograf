@@ -322,18 +322,18 @@ fn insert_graphemes(
 ) -> Result<()> {
     let markers = [Grapheme::start(), Grapheme::end()];
     let ids = number_graphemes(probabilities.keys(), &markers);
-    let mut insertion =
+    let mut grapheme_insertion =
         connection.prepare("INSERT INTO graphemes (id, letters, sounds) VALUES (?, ?, ?)")?;
     for (grapheme, id) in &ids {
-        insertion.execute(params![id.0, grapheme.letters, grapheme.sounds])?;
+        grapheme_insertion.execute(params![id.0, grapheme.letters, grapheme.sounds])?;
     }
-    let mut insertion = connection.prepare(
+    let mut sequence_insertion = connection.prepare(
         "INSERT INTO grapheme_sequences (context, grapheme, probability) VALUES (?, ?, ?)",
     )?;
     for (sequence, probability) in probabilities {
         let (last, context) = sequence.split_last().context("a sequence is empty")?;
         let context = write_context(context.iter().map(|grapheme| ids[grapheme]));
-        insertion.execute(params![context, ids[last].0, probability])?;
+        sequence_insertion.execute(params![context, ids[last].0, probability])?;
     }
     Ok(())
 }
@@ -399,7 +399,7 @@ pub mod tests {
         build_model(Connection::open_in_memory().unwrap(), &sources).unwrap()
     }
 
-    fn build_word(frequency: f64) -> LexiconWord {
+    pub fn build_word(frequency: f64) -> LexiconWord {
         LexiconWord {
             frequency,
             ..LexiconWord::default()
