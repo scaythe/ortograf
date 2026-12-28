@@ -79,12 +79,20 @@ const ENGLISH_WORDS_URL: &str = "https://raw.githubusercontent.com/hermitdave/Fr
 
 /// Downloads all that a model is built from.
 pub fn fetch_model_sources() -> Result<ModelSources> {
+    check_git()?;
     Ok(ModelSources {
         lexicon: fetch_lexicon()?,
         graphemes: fetch_graphemes()?,
         sentences: [fetch_sentences()?, fetch_documentation_sentences()?].concat(),
         english_words: fetch_english_words()?,
     })
+}
+
+/// Checks that Git is there before the long downloads.
+fn check_git() -> Result<()> {
+    let is_installed = Command::new("git").arg("--version").output().is_ok();
+    ensure!(is_installed, "Git is missing: install it, then try again");
+    Ok(())
 }
 
 /// Downloads the words of Lexique, with their frequency and their
