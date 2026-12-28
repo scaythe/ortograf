@@ -1,0 +1,113 @@
+//! The known French words, by their text and by their simplified form.
+
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension};
+
+use crate::simplify::SimplifiedForm;
+
+/// The texts of the words are in lowercase, with straight apostrophes.
+pub struct Dictionary<'a> {
+    connection: &'a Connection,
+}
+
+impl<'a> Dictionary<'a> {
+    pub fn new(connection: &'a Connection) -> Self {
+        Self { connection }
+    }
+
+    pub fn contains(&self, word: &str) -> Result<bool> {
+        let mut query = self
+            .connection
+            .prepare_cached("SELECT 1 FROM entries WHERE text = ?")?;
+        Ok(query.exists([word])?)
+    }
+
+    /// Tells whether a word takes a capital inside a sentence.
+    pub fn is_name(&self, word: &str) -> Result<bool> {
+        let mut query = self
+            .connection
+            .prepare_cached("SELECT is_name FROM entries WHERE text = ?")?;
+        let is_name = query.query_row([word], |row| row.get(0)).optional()?;
+        Ok(is_name.unwrap_or(false))
+    }
+
+    /// Returns the words that have this simplified form.
+    pub fn find_words(&self, form: &SimplifiedForm) -> Result<Vec<String>> {
+        self.find_texts("SELECT text FROM entries WHERE form = ? ORDER BY id", form)
+    }
+
+    /// Returns the compounds, such as "peut-être", whose words written together
+    /// have this simplified form.
+    pub fn find_compounds(&self, form: &SimplifiedForm) -> Result<Vec<String>> {
+        self.find_texts(
+            "SELECT text FROM compounds WHERE form = ? ORDER BY text",
+            form,
+        )
+    }
+
+    fn find_texts(&self, query: &str, form: &SimplifiedForm) -> Result<Vec<String>> {
+        let mut query = self.connection.prepare_cached(query)?;
+        let texts = query.query_map([form.as_str()], |row| row.get("text"))?;
+        Ok(texts.collect::<Result<_, _>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::build;
+
+    #[test]
+    fn find_words_returns_the_words_of_the_lexicon_and_of_the_sentences() {
+        let model = build(&["Où ?", "où", "où"], &[("ou", 1.0)]);
+
+        let actual = model
+            .dictionary()
+            .find_words(&SimplifiedForm::of("ou"))
+            .unwrap();
+
+        assert_eq!(actual, ["où", "ou"]);
+    }
+
+    #[test]
+    fn contains_ignores_a_rare_word_that_the_lexicon_lacks() {
+        let model = build(&["xyzzy", "xyzzy"], &[("être", 1.0)]);
+
+        assert!(!model.dictionary().contains("xyzzy").unwrap());
+    }
+
+    #[test]
+    fn contains_ignores_a_misspelled_word_of_the_lexicon() {
+        let model = build(&["etre", "etre", "etre", "etre"], &[("être", 1.0)]);
+
+        assert!(!model.dictionary().contains("etre").unwrap());
+    }
+
+    #[test]
+    fn find_compounds_returns_the_compounds_of_the_lexicon_and_of_the_sentences() {
+        let model = build(&["est-ce", "est-ce", "est-ce"], &[("aujourd'hui", 1.0)]);
+
+        for (typed, expected) in [("estce", "est-ce"), ("aujourdui", "aujourd'hui")] {
+            let actual = model
+                .dictionary()
+                .find_compounds(&SimplifiedForm::of(typed))
+                .unwrap();
+
+            assert_eq!(actual, [expected]);
+        }
+    }
+
+    #[test]
+    fn is_name_follows_the_capitals_inside_the_sentences() {
+        let model = build(
+            &["à Paris", "à Paris", "à Paris", "Mer", "Mer", "Mer"],
+            &[("mer", 1.0)],
+        );
+
+        for (word, expected) in [("paris", true), ("mer", false), ("xyzzy", false)] {
+            let actual = model.dictionary().is_name(word).unwrap();
+
+            assert_eq!(actual, expected, "{word}");
+        }
+    }
+}

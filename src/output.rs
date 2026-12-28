@@ -3,7 +3,7 @@
 use clap::ValueEnum;
 use pulldown_cmark::{Parser, html};
 
-use crate::tokens::{Token, TokenKind};
+use crate::tokens::{CorrectedToken, TokenKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Format {
@@ -15,43 +15,41 @@ pub enum Format {
     Text,
 }
 
-/// Writes the text of the tokens. `texts` holds the corrected text of each of
-/// them.
-pub fn write_text(tokens: &[Token], texts: &[String], format: Format) -> String {
+pub fn write_text(corrected: &[CorrectedToken], format: Format) -> String {
     match format {
-        Format::Markdown => write_markdown(tokens, texts),
-        Format::Html => write_html(tokens, texts),
-        Format::Text => write_plain(tokens, texts),
+        Format::Markdown => write_markdown(corrected),
+        Format::Html => write_html(corrected),
+        Format::Text => write_plain(corrected),
     }
 }
 
-fn write_markdown(tokens: &[Token], texts: &[String]) -> String {
-    let write = |(token, text): (&Token, &String)| match token.kind {
+fn write_markdown(corrected: &[CorrectedToken]) -> String {
+    let write = |CorrectedToken { token, text }: &CorrectedToken| match token.kind {
         TokenKind::Italic => format!("_{}_", token.content()),
         TokenKind::Code => format!("`{}`", token.content()),
         TokenKind::Word | TokenKind::Verbatim | TokenKind::Mark | TokenKind::Space => text.clone(),
     };
-    tokens.iter().zip(texts).map(write).collect()
+    corrected.iter().map(write).collect()
 }
 
-fn write_html(tokens: &[Token], texts: &[String]) -> String {
+fn write_html(corrected: &[CorrectedToken]) -> String {
     let mut output = String::new();
-    html::push_html(&mut output, Parser::new(&write_markdown(tokens, texts)));
+    html::push_html(&mut output, Parser::new(&write_markdown(corrected)));
     output
 }
 
-fn write_plain(tokens: &[Token], texts: &[String]) -> String {
-    let write = |(token, text): (&Token, &String)| match token.kind {
+fn write_plain(corrected: &[CorrectedToken]) -> String {
+    let write = |CorrectedToken { token, text }: &CorrectedToken| match token.kind {
         TokenKind::Italic | TokenKind::Code => token.content().to_owned(),
         TokenKind::Word | TokenKind::Verbatim | TokenKind::Mark | TokenKind::Space => text.clone(),
     };
-    tokens.iter().zip(texts).map(write).collect()
+    corrected.iter().map(write).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tokens::tokenize;
+    use crate::tokens::{keep_text, tokenize};
 
     #[test]
     fn write_text_follows_the_format() {
@@ -65,10 +63,12 @@ mod tests {
         ];
 
         for (format, expected) in cases {
-            let tokens = tokenize("un _commit et `git add`");
-            let texts: Vec<_> = tokens.iter().map(|token| token.text.to_owned()).collect();
+            let corrected: Vec<_> = tokenize("un _commit et `git add`")
+                .into_iter()
+                .map(keep_text)
+                .collect();
 
-            let actual = write_text(&tokens, &texts, format);
+            let actual = write_text(&corrected, format);
 
             assert_eq!(actual, expected, "{format:?}");
         }

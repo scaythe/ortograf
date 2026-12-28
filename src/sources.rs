@@ -1,6 +1,5 @@
 //! Downloads the public data that the model is built from.
 
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 
 use anyhow::{Context, Result, bail};
@@ -42,7 +41,7 @@ fn parse_lexicon(mut content: impl BufRead) -> Result<Lexicon> {
     content.read_line(&mut header)?;
     let columns = LexiconColumns::find(&header)?;
 
-    let mut lexicon: Lexicon = HashMap::new();
+    let mut lexicon = Lexicon::new();
     for line in content.lines() {
         let (word, frequency) = columns.read_line(&line?)?;
         // A word has one line for each of its parts of speech.
@@ -110,7 +109,7 @@ mod tests {
 
         let actual = parse_lexicon(content.as_bytes()).unwrap();
 
-        assert_eq!(actual, HashMap::from([("a".to_owned(), 10.5)]));
+        assert_eq!(actual, Lexicon::from([("a".to_owned(), 10.5)]));
     }
 
     #[test]

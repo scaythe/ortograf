@@ -4,6 +4,9 @@
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
+use crate::tokens::{Token, TokenKind};
+use crate::words::normalize_word;
+
 /// Letters that are simplified when doubled. A double s stays, because it does
 /// not sound like a single one: "poisson" and "poison".
 const SIMPLIFIED_DOUBLES: &str = "bcdfglmnprtz";
@@ -32,10 +35,20 @@ impl SimplifiedForm {
         Self(simplify_doubles(&letters))
     }
 
-    /// Returns what follows an elided word, such as "l'", at the start of this
-    /// form, when the apostrophe is missing.
+    /// Simplifies the words of a compound, and writes them together.
+    pub fn of_compound(tokens: &[Token]) -> Self {
+        let joined: String = tokens
+            .iter()
+            .filter(|token| token.kind == TokenKind::Word)
+            .map(|word| Self::of(&normalize_word(word.text)).0.replace('\'', ""))
+            .collect();
+        Self::of(&joined)
+    }
+
+    /// Returns what follows an elided word, such as the "l" of "l'homme", at the
+    /// start of this form, when the apostrophe is missing.
     pub fn strip_elided(&self, elided: &str) -> Option<Self> {
-        let elided = Self::of(elided);
+        let elided = Self::of(&format!("{elided}'"));
         let rest = self.0.strip_prefix(elided.0.trim_end_matches('\''))?;
         (!rest.is_empty()).then(|| Self(rest.to_owned()))
     }
@@ -156,10 +169,10 @@ mod tests {
     #[test]
     fn strip_elided_finds_the_rest_of_the_form() {
         let cases = [
-            ("lome", "l'", Some("ome")),
-            ("qil", "qu'", Some("il")),
-            ("l", "l'", None),
-            ("mer", "l'", None),
+            ("lome", "l", Some("ome")),
+            ("qil", "qu", Some("il")),
+            ("l", "l", None),
+            ("mer", "l", None),
         ];
 
         for (word, elided, expected) in cases {

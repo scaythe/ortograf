@@ -1,4 +1,4 @@
-//! Measures the correction on correct texts. Two measures compare the words with
+//! Measures a correction on correct texts. Two measures compare the words with
 //! the original: one corrects the texts after their simplification, the other
 //! corrects them as they are.
 
@@ -6,9 +6,9 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 
-use crate::correction::Corrector;
-use crate::model::simplify_compound;
-use crate::tokens::{Token, TokenKind, normalize_word, tokenize};
+use crate::simplify::SimplifiedForm;
+use crate::tokens::{Token, TokenKind, tokenize};
+use crate::words::normalize_word;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Evaluation {
@@ -29,26 +29,34 @@ pub struct WrongReading {
     pub actual: String,
 }
 
-/// Compares the words without their capitals.
-pub fn evaluate(corrector: &Corrector, texts: &[String]) -> Result<Evaluation> {
+/// Compares the words without their capitals. `correct` returns the corrected
+/// text of each token.
+pub fn evaluate(
+    texts: &[String],
+    correct: impl Fn(&[Token]) -> Result<Vec<String>>,
+) -> Result<Evaluation> {
     let mut evaluation = Evaluation::default();
     for text in texts {
-        evaluation.add_text(corrector, text)?;
+        evaluation.add_text(text, &correct)?;
     }
     Ok(evaluation)
 }
 
 impl Evaluation {
-    fn add_text(&mut self, corrector: &Corrector, text: &str) -> Result<()> {
+    fn add_text(
+        &mut self,
+        text: &str,
+        correct: impl Fn(&[Token]) -> Result<Vec<String>>,
+    ) -> Result<()> {
         let tokens = tokenize(text);
         let units = split_units(&tokens);
         let simplified: Vec<String> = units.iter().map(|unit| simplify_unit(unit)).collect();
         let originals: Vec<String> = units.iter().map(|unit| join_texts(unit)).collect();
-        let from_simplified = correct(corrector, &units, &simplified)?;
-        let from_originals = correct(corrector, &units, &originals)?;
 
         self.words += units.iter().filter(|unit| is_word(unit)).count();
+        let from_simplified = correct_units(&units, &simplified, &correct)?;
         add_errors(&mut self.errors, &units, &from_simplified);
+        let from_originals = correct_units(&units, &originals, &correct)?;
         add_errors(&mut self.added_errors, &units, &from_originals);
         Ok(())
     }
@@ -74,25 +82,32 @@ fn simplify_unit(unit: &[Token]) -> String {
     if !is_word(unit) {
         return join_texts(unit);
     }
-    simplify_compound(unit).as_str().to_owned()
+    SimplifiedForm::of_compound(unit).as_str().to_owned()
 }
 
 /// Corrects the typed text of each unit, in the context of the others.
-fn correct(corrector: &Corrector, units: &[&[Token]], typed: &[String]) -> Result<Vec<String>> {
+fn correct_units(
+    units: &[&[Token]],
+    typed: &[String],
+    correct: impl Fn(&[Token]) -> Result<Vec<String>>,
+) -> Result<Vec<String>> {
     let tokens: Vec<Vec<Token>> = units
         .iter()
         .zip(typed)
-        .map(|(unit, typed)| {
-            if is_word(unit) {
-                tokenize(typed)
-            } else {
-                unit.to_vec()
-            }
-        })
+        .map(|(unit, typed)| tokenize_unit(unit, typed))
         .collect();
-    let mut texts = corrector.correct(&tokens.concat())?.into_iter();
+    let mut texts = correct(&tokens.concat())?.into_iter();
     let join_next = |unit: &Vec<Token>| texts.by_ref().take(unit.len()).collect();
     Ok(tokens.iter().map(join_next).collect())
+}
+
+/// Splits the typed text of a word. The other units, such as a block of code,
+/// keep their token, which depends on the text around it.
+fn tokenize_unit<'a>(unit: &[Token<'a>], typed: &'a str) -> Vec<Token<'a>> {
+    if is_word(unit) {
+        return tokenize(typed);
+    }
+    unit.to_vec()
 }
 
 fn add_errors(errors: &mut WrongReadings, units: &[&[Token]], corrected: &[String]) {
@@ -111,21 +126,18 @@ fn add_errors(errors: &mut WrongReadings, units: &[&[Token]], corrected: &[Strin
 
 #[cfg(test)]
 mod tests {
-    use rusqlite::Connection;
-
     use super::*;
-    use crate::model::{Lexicon, build_model};
-    use crate::settings::Settings;
 
     #[test]
     fn evaluate_counts_the_words_that_the_correction_does_not_restore() {
-        let lexicon = Lexicon::from([("été".to_owned(), 1.0), ("ou".to_owned(), 1.0)]);
-        let connection = Connection::open_in_memory().unwrap();
-        let model = build_model(connection, &["Ici.".to_owned()], &lexicon).unwrap();
-        let settings = Settings::default();
-        let corrector = Corrector::new(&model, &settings);
+        let restore = |token: &Token| match token.text {
+            "ete" => "été".to_owned(),
+            "où" => "ou".to_owned(),
+            text => text.to_owned(),
+        };
+        let correct = |tokens: &[Token]| Ok(tokens.iter().map(restore).collect());
 
-        let actual = evaluate(&corrector, &["Été ou où `où` 12".to_owned()]).unwrap();
+        let actual = evaluate(&["Été ou où `où` 12".to_owned()], correct).unwrap();
 
         let error = WrongReading {
             expected: "où".to_owned(),

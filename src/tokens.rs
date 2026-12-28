@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::words::normalize_word;
+
 /// A block of code, a run of spaces, or a run of other characters.
 static CHUNK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:(?s)```.*?```|\s+|\S+)").unwrap());
@@ -17,10 +19,9 @@ static TECHNICAL: LazyLock<Regex> = LazyLock::new(|| {
 static PIECE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}+['’]?|\d+|.").unwrap());
 
 const SURROUNDING_PUNCTUATION: &str = "()[]«»“”\"'’,;:.!?…*";
-/// The words that lose their last vowel before another one.
+/// The words that an apostrophe can end, in place of their last vowel.
 pub const ELIDED_WORDS: [&str; 13] = [
-    "c'", "d'", "j'", "l'", "m'", "n'", "s'", "t'", "qu'", "jusqu'", "lorsqu'", "puisqu'",
-    "quoiqu'",
+    "c", "d", "j", "l", "m", "n", "s", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu",
 ];
 pub const HYPHEN: &str = "-";
 const APOSTROPHES: [char; 2] = ['\'', '’'];
@@ -98,6 +99,13 @@ impl<'a> Token<'a> {
             TokenKind::Word | TokenKind::Verbatim | TokenKind::Mark | TokenKind::Space => None,
         }
     }
+}
+
+/// A token with its text after the correction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorrectedToken<'a> {
+    pub token: Token<'a>,
+    pub text: String,
 }
 
 /// Splits a text into tokens. Their texts, joined, give the whole text back.
@@ -225,12 +233,8 @@ fn split_closing_quote<'a>(piece: &'a str, rest: &str) -> Vec<&'a str> {
 }
 
 fn is_elided(piece: &str) -> bool {
-    ELIDED_WORDS.contains(&normalize_word(piece).as_str())
-}
-
-/// Writes a word in lowercase, with straight apostrophes.
-pub fn normalize_word(text: &str) -> String {
-    text.to_lowercase().replace('’', "'")
+    let word = normalize_word(piece.trim_end_matches(APOSTROPHES));
+    ELIDED_WORDS.contains(&word.as_str())
 }
 
 fn classify_piece(text: &str) -> TokenKind {
@@ -250,6 +254,15 @@ fn is_acronym(text: &str) -> bool {
 
 fn token(text: &str, kind: TokenKind) -> Token<'_> {
     Token { text, kind }
+}
+
+/// Corrects a token into its own text.
+#[cfg(test)]
+pub fn keep_text(token: Token) -> CorrectedToken {
+    CorrectedToken {
+        token,
+        text: token.text.to_owned(),
+    }
 }
 
 #[cfg(test)]

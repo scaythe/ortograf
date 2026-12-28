@@ -1,116 +1,157 @@
-//! Finds the possible readings of each token of a text.
+//! Lists the possible readings of each token of a text. The result only depends
+//! on the text, on the dictionary and on the settings.
 
 use std::collections::HashSet;
 
 use anyhow::Result;
 
-use crate::model::{LanguageModel, ModelEntry, simplify_compound};
+use crate::dictionary::Dictionary;
 use crate::settings::Settings;
 use crate::simplify::{SimplifiedForm, VOWELS};
-use crate::tokens::{ELIDED_WORDS, HYPHEN, Token, TokenKind, normalize_word, tokenize};
+use crate::tokens::{ELIDED_WORDS, HYPHEN, Token, TokenKind, tokenize};
+use crate::words::{capitalize, copy_style, normalize_word};
 
 const SINGLE_SPACE: &str = " ";
 
+/// A token with its readings. There is at least one, and a single one is
+/// certain.
+pub struct TokenReadings<'a> {
+    pub token: Token<'a>,
+    pub readings: Vec<Reading>,
+}
+
 /// A possible text for a token.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
     pub text: String,
-    /// The entries of the model for this text. `None` is an unknown word.
-    pub entries: Vec<Option<ModelEntry>>,
+    pub parts: Vec<Part>,
     /// Tells whether this text is the typed one, apart from capitals, and is
     /// correct in itself.
     pub is_typed: bool,
 }
 
-pub struct ReadingFinder<'a> {
-    model: &'a LanguageModel,
+/// A part of a reading. "l'homme" has two of them. A space has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// A word or a punctuation mark, as `normalize_word` writes it.
+    Text(String),
+    /// A text that is not to be corrected.
+    Verbatim,
+}
+
+pub fn find_readings<'a>(
+    tokens: &[Token<'a>],
+    dictionary: &Dictionary,
+    settings: &Settings,
+) -> Result<Vec<TokenReadings<'a>>> {
+    let finder = ReadingFinder {
+        dictionary,
+        settings,
+        foreign_words: find_foreign_words(tokens),
+    };
+    let mut readings = Vec::with_capacity(tokens.len());
+    for sentence in tokens.split_inclusive(Token::ends_sentence) {
+        readings.extend(finder.read_sentence(sentence)?);
+    }
+    Ok(readings)
+}
+
+/// Returns the words marked by a single underscore, which are foreign in the
+/// whole text.
+fn find_foreign_words(tokens: &[Token]) -> HashSet<String> {
+    tokens
+        .iter()
+        .filter(|token| token.kind == TokenKind::Italic && token.is_marked_once())
+        .map(|token| normalize_word(token.content()))
+        .collect()
+}
+
+struct ReadingFinder<'a> {
+    dictionary: &'a Dictionary<'a>,
     settings: &'a Settings,
     foreign_words: HashSet<String>,
 }
 
-impl<'a> ReadingFinder<'a> {
-    /// The words marked by a single underscore in the text are foreign in the
-    /// whole text.
-    pub fn new(model: &'a LanguageModel, settings: &'a Settings, text: &[Token]) -> Self {
-        let foreign_words = text
-            .iter()
-            .filter(|token| token.kind == TokenKind::Italic && token.is_marked_once())
-            .map(|token| normalize_word(token.content()))
-            .collect();
-        Self {
-            model,
-            settings,
-            foreign_words,
-        }
-    }
-
-    /// Returns at least one reading for each token of a sentence.
-    pub fn find_readings(&self, sentence: &[Token]) -> Result<Vec<Vec<Reading>>> {
+impl ReadingFinder<'_> {
+    fn read_sentence<'t>(&self, sentence: &[Token<'t>]) -> Result<Vec<TokenReadings<'t>>> {
         let first_word = sentence
             .iter()
             .position(|token| token.kind == TokenKind::Word);
-        (0..sentence.len())
-            .map(|index| match sentence[index].kind {
-                TokenKind::Space => self.read_space(sentence, index),
-                TokenKind::Mark => Ok(vec![self.keep(sentence[index].text)?]),
-                TokenKind::Word => self.read_word(sentence[index].text, Some(index) == first_word),
+        let read = |(index, token): (usize, &Token<'t>)| {
+            let readings = match token.kind {
+                TokenKind::Space => self.read_space(sentence, index)?,
+                TokenKind::Word => self.read_word(token.text, Some(index) == first_word)?,
+                TokenKind::Mark => vec![keep(token.text)],
                 TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => {
-                    Ok(vec![self.keep_verbatim(sentence[index].text)?])
+                    vec![keep_verbatim(token.text)]
                 }
-            })
-            .collect()
+            };
+            let token = *token;
+            Ok(TokenReadings { token, readings })
+        };
+        sentence.iter().enumerate().map(read).collect()
     }
 
     /// A space between two words can stand for the hyphen of a compound.
     fn read_space(&self, sentence: &[Token], index: usize) -> Result<Vec<Reading>> {
-        let space = Reading {
-            text: sentence[index].text.to_owned(),
-            entries: vec![],
-            is_typed: true,
-        };
+        let space = keep_space(sentence[index].text);
         let around = &sentence[index.saturating_sub(1)..sentence.len().min(index + 2)];
-        let [before, _, after] = around else {
-            return Ok(vec![space]);
+        if self.can_be_compound(around)? {
+            return Ok(vec![space, keep(HYPHEN)]);
+        }
+        Ok(vec![space])
+    }
+
+    /// Tells whether these tokens are two words, separated by a space, that a
+    /// hyphen can join.
+    fn can_be_compound(&self, tokens: &[Token]) -> Result<bool> {
+        let [before, space, after] = tokens else {
+            return Ok(false);
         };
-        let joins_words = before.kind == TokenKind::Word && after.kind == TokenKind::Word;
-        if !joins_words || sentence[index].text != SINGLE_SPACE {
-            return Ok(vec![space]);
+        let are_words = before.kind == TokenKind::Word && after.kind == TokenKind::Word;
+        if !are_words || space.text != SINGLE_SPACE {
+            return Ok(false);
         }
-        let form = simplify_compound(around);
-        if self.model.find_compounds(&form)?.is_empty() {
-            return Ok(vec![space]);
-        }
-        Ok(vec![space, self.keep(HYPHEN)?])
+        let form = SimplifiedForm::of_compound(tokens);
+        Ok(!self.dictionary.find_compounds(&form)?.is_empty())
     }
 
     fn read_word(&self, typed: &str, starts_sentence: bool) -> Result<Vec<Reading>> {
-        let normalized = normalize_word(typed);
-        if self.foreign_words.contains(&normalized) {
-            return Ok(vec![self.keep_verbatim(typed)?]);
+        if let Some(imposed) = self.find_imposed_reading(typed) {
+            return Ok(vec![imposed]);
         }
-        if let Some(expansion) = self.settings.expand(typed) {
-            return Ok(vec![self.keep(&copy_style(typed, expansion))?]);
+        if !self.dictionary.contains(&normalize_word(typed))? {
+            return self.read_unknown_word(typed);
         }
-        if let Some(word) = self.settings.find_word(typed) {
-            return Ok(vec![self.keep(&copy_style(typed, word))?]);
+        if is_certain(typed, starts_sentence) {
+            return Ok(vec![self.write_reading(typed, &normalize_word(typed))?]);
         }
+        self.read_form(typed, &SimplifiedForm::of(typed))
+    }
 
-        let form = SimplifiedForm::of(typed);
-        if let Some(known) = self.model.find_entry(&normalized)? {
-            let is_certain =
-                form.as_str() != normalized || is_capitalized_inside(typed, starts_sentence);
-            if is_certain {
-                return Ok(vec![write_reading(typed, vec![known])]);
-            }
-            return self.read_form(typed, &form);
+    /// Returns the reading that the marked words of the text or the settings
+    /// impose.
+    fn find_imposed_reading(&self, typed: &str) -> Option<Reading> {
+        if self.foreign_words.contains(&normalize_word(typed)) {
+            return Some(keep_verbatim(typed));
         }
+        let text = self
+            .settings
+            .expand(typed)
+            .or_else(|| self.settings.find_word(typed))?;
+        Some(keep(&copy_style(typed, text)))
+    }
+
+    fn read_unknown_word(&self, typed: &str) -> Result<Vec<Reading>> {
         if typed.chars().count() == 1 {
-            return Ok(vec![self.keep(typed)?]);
+            return Ok(vec![keep(typed)]);
         }
+        let form = SimplifiedForm::of(typed);
         if let Some(word) = self.settings.find_word_by_form(&form) {
-            return Ok(vec![self.keep(&copy_style(typed, word))?]);
+            return Ok(vec![keep(&copy_style(typed, word))]);
         }
         let mut readings = self.read_form(typed, &form)?;
-        readings.push(self.keep(typed)?);
+        readings.push(keep(typed));
         Ok(readings)
     }
 
@@ -123,7 +164,7 @@ impl<'a> ReadingFinder<'a> {
         }
         texts
             .iter()
-            .map(|text| self.read_text(typed, text))
+            .map(|text| self.write_reading(typed, text))
             .collect()
     }
 
@@ -135,95 +176,110 @@ impl<'a> ReadingFinder<'a> {
         let texts = self.find_texts(&rest)?.into_iter();
         Ok(texts
             .filter(|text| allows_elision(text))
-            .map(|text| format!("{elided}{text}"))
+            .map(|text| format!("{elided}'{text}"))
             .collect())
     }
 
     fn find_texts(&self, form: &SimplifiedForm) -> Result<Vec<String>> {
-        let words = self.model.find_readings(form)?.into_iter();
-        let mut texts: Vec<String> = words.map(|entry| entry.text).collect();
-        texts.extend(self.model.find_compounds(form)?);
+        let mut texts = self.dictionary.find_words(form)?;
+        texts.extend(self.dictionary.find_compounds(form)?);
         Ok(texts)
     }
 
-    fn read_text(&self, typed: &str, text: &str) -> Result<Reading> {
-        let entries: Option<Vec<_>> = tokenize(text)
+    /// Writes a text of the dictionary with the capitals of its names, and in the
+    /// style of the typed word.
+    fn write_reading(&self, typed: &str, text: &str) -> Result<Reading> {
+        let words: String = tokenize(text)
             .iter()
-            .map(|token| self.model.find_entry(token.text))
+            .map(|token| self.write_word(token.text))
             .collect::<Result<_>>()?;
-        match entries {
-            Some(entries) => Ok(write_reading(typed, entries)),
-            None => self.keep(&copy_style(typed, text)),
+        Ok(Reading {
+            is_typed: text == normalize_word(typed),
+            ..keep(&copy_style(typed, &words))
+        })
+    }
+
+    fn write_word(&self, word: &str) -> Result<String> {
+        if self.dictionary.is_name(word)? {
+            return Ok(capitalize(word));
         }
-    }
-
-    /// Reads a text as it is.
-    fn keep(&self, text: &str) -> Result<Reading> {
-        let entries = tokenize(text)
-            .iter()
-            .filter(|token| !token.is_space())
-            .map(|token| self.model.find_entry(&normalize_word(token.text)))
-            .collect::<Result<_>>()?;
-        Ok(Reading {
-            text: text.to_owned(),
-            entries,
-            is_typed: false,
-        })
-    }
-
-    fn keep_verbatim(&self, text: &str) -> Result<Reading> {
-        Ok(Reading {
-            text: text.to_owned(),
-            entries: vec![Some(self.model.find_verbatim()?)],
-            is_typed: false,
-        })
+        Ok(word.to_owned())
     }
 }
 
-fn is_capitalized_inside(typed: &str, starts_sentence: bool) -> bool {
-    typed.starts_with(char::is_uppercase) && !starts_sentence
+/// Tells whether a known word can only be itself: it has letters that its
+/// simplified form lacks, or a capital inside a sentence, as a name has.
+fn is_certain(typed: &str, starts_sentence: bool) -> bool {
+    let has_more_letters = SimplifiedForm::of(typed).as_str() != normalize_word(typed);
+    has_more_letters || (typed.starts_with(char::is_uppercase) && !starts_sentence)
 }
 
-/// Tells whether the word before this one can be elided. The model decides for
-/// the h, which prevents it in some words.
+/// Tells whether the word before this one can be elided. An h prevents it in
+/// some words, which the dictionary does not tell.
 fn allows_elision(word: &str) -> bool {
     let form = SimplifiedForm::of(word);
     word.starts_with('h') || form.as_str().starts_with(|letter| VOWELS.contains(letter))
 }
 
-/// Writes known words together, with the capitals of the names.
-fn write_reading(typed: &str, entries: Vec<ModelEntry>) -> Reading {
-    let normalized: String = entries.iter().map(|entry| entry.text.as_str()).collect();
-    let text: String = entries
+/// Reads a text as it is.
+fn keep(text: &str) -> Reading {
+    let parts = tokenize(text)
         .iter()
-        .map(|entry| match entry.is_name {
-            true => capitalize(&entry.text),
-            false => entry.text.clone(),
-        })
+        .filter(|token| !token.is_space())
+        .map(|token| Part::Text(normalize_word(token.text)))
         .collect();
     Reading {
-        text: copy_style(typed, &text),
-        is_typed: normalized == normalize_word(typed),
-        entries: entries.into_iter().map(Some).collect(),
+        text: text.to_owned(),
+        parts,
+        is_typed: false,
     }
 }
 
-/// Gives to a word the initial capital and the apostrophe of the typed one.
-fn copy_style(typed: &str, word: &str) -> String {
-    let word = if typed.contains('’') {
-        word.replace('\'', "’")
-    } else {
-        word.to_owned()
-    };
-    if !typed.starts_with(char::is_uppercase) {
-        return word;
+fn keep_verbatim(text: &str) -> Reading {
+    Reading {
+        text: text.to_owned(),
+        parts: vec![Part::Verbatim],
+        is_typed: false,
     }
-    capitalize(&word)
 }
 
-pub fn capitalize(word: &str) -> String {
-    let mut letters = word.chars();
-    letters.next().map_or_else(String::new, |initial| {
-        initial.to_uppercase().chain(letters).collect()
-    })
+fn keep_space(text: &str) -> Reading {
+    Reading {
+        text: text.to_owned(),
+        parts: vec![],
+        is_typed: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::build;
+
+    #[test]
+    fn find_readings_lists_what_each_token_can_stand_for() {
+        let words = ["passe", "passé", "homme", "peut-être", "où", "ou"];
+        let model = build(&["Oui."], &words.map(|word| (word, 1.0)));
+        let cases: [(&str, &[&str]); 8] = [
+            ("passe", &["passe", "passé"]),
+            ("passé", &["passé"]),
+            ("lome", &["l'homme", "lome"]),
+            ("peutetre", &["peut-être", "peutetre"]),
+            ("ou", &["ou", "où"]),
+            ("où", &["où"]),
+            ("_ou", &["_ou"]),
+            ("12", &["12"]),
+        ];
+
+        for (typed, expected) in cases {
+            let actual =
+                find_readings(&tokenize(typed), &model.dictionary(), &Settings::default()).unwrap();
+
+            let [token] = &actual[..] else {
+                panic!("several tokens in {typed}");
+            };
+            let texts: Vec<_> = token.readings.iter().map(|reading| &reading.text).collect();
+            assert_eq!(texts, expected);
+        }
+    }
 }

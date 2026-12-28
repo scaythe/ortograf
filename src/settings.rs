@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 
 use crate::simplify::SimplifiedForm;
-use crate::tokens::normalize_word;
+use crate::words::normalize_word;
 
 /// The settings file, as it is written.
 #[derive(Debug, Default, Deserialize)]

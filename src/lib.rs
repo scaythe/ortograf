@@ -1,0 +1,26 @@
+//! Restores the standard spelling of French typed in a simplified spelling.
+//!
+//! The correction is a chain of steps. Each one only needs the result of the
+//! one before it, and can be used alone:
+//!
+//! 1. [`tokens`] splits a text into words and other parts
+//! 2. [`readings`] lists the possible readings of each word, from a dictionary
+//! 3. [`choice`] chooses the most probable readings, from statistics
+//! 4. [`capitals`] writes the capitals of the sentences
+//! 5. [`output`] writes the result in a format
+
+pub mod capitals;
+pub mod choice;
+mod counts;
+pub mod dictionary;
+pub mod evaluation;
+pub mod model;
+pub mod output;
+pub mod readings;
+mod sequences;
+pub mod settings;
+pub mod simplify;
+pub mod sources;
+pub mod statistics;
+pub mod tokens;
+mod words;

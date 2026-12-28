@@ -1,41 +1,48 @@
 //! Writes the capitals of the sentences.
 
-use crate::readings::capitalize;
-use crate::tokens::{Token, TokenKind};
+use crate::tokens::{CorrectedToken, Token, TokenKind};
+use crate::words::capitalize;
 
 /// What can come between the start of a sentence and its first word.
 const OPENING_MARKS: &str = "«“\"([¿¡*";
 /// Abbreviations whose period does not end a sentence.
 const ABBREVIATIONS: [&str; 7] = ["etc", "cf", "ex", "p", "m", "mm", "av"];
 
-/// Gives a capital to the first word of each sentence. `texts` holds the
-/// corrected text of each token.
+/// Gives a capital to the first word of each sentence.
 ///
 /// A sentence starts with the text, after its final punctuation, and with a
 /// paragraph. The first word stays as it is after a line that ends with a comma
 /// or a colon, such as the greeting of a letter, and in a list or a title,
 /// whose mark comes before it.
-pub fn capitalize_sentences(tokens: &[Token], texts: &[String]) -> Vec<String> {
-    let mut capitalized = Vec::with_capacity(texts.len());
-    let mut starts_sentence = true;
-    for (index, (token, text)) in tokens.iter().zip(texts).enumerate() {
-        if starts_sentence && token.kind == TokenKind::Word {
-            capitalized.push(capitalize(text));
-        } else {
-            capitalized.push(text.clone());
-        }
-        starts_sentence = match token.kind {
-            TokenKind::Space => starts_sentence || starts_after_space(tokens, index),
-            TokenKind::Mark => starts_sentence && OPENING_MARKS.contains(token.text),
-            TokenKind::Word | TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => false,
-        };
+pub fn capitalize_sentences<'a>(corrected: &[CorrectedToken<'a>]) -> Vec<CorrectedToken<'a>> {
+    let tokens: Vec<_> = corrected.iter().map(|corrected| corrected.token).collect();
+    let mut capitalized = corrected.to_vec();
+    for index in find_first_words(&tokens) {
+        capitalized[index].text = capitalize(&corrected[index].text);
     }
     capitalized
 }
 
-/// Tells whether a sentence starts after this space.
-fn starts_after_space(tokens: &[Token], space: usize) -> bool {
-    let (before, rest) = tokens.split_at(space);
+/// Returns the positions of the words that start a sentence.
+fn find_first_words(tokens: &[Token]) -> Vec<usize> {
+    let mut first_words = Vec::new();
+    let mut starts_sentence = true;
+    for (index, token) in tokens.iter().enumerate() {
+        if starts_sentence && token.kind == TokenKind::Word {
+            first_words.push(index);
+        }
+        starts_sentence = match token.kind {
+            TokenKind::Space => starts_sentence || ends_sentence(&tokens[..index], token),
+            TokenKind::Mark => starts_sentence && OPENING_MARKS.contains(token.text),
+            TokenKind::Word | TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => false,
+        };
+    }
+    first_words
+}
+
+/// Tells whether the sentence of these tokens ends at the space that follows
+/// them.
+fn ends_sentence(before: &[Token], space: &Token) -> bool {
     let Some((last, before)) = before.split_last() else {
         return true;
     };
@@ -43,7 +50,7 @@ fn starts_after_space(tokens: &[Token], space: usize) -> bool {
         "!" | "?" => true,
         "." => !follows_abbreviation(before) && !follows_list_number(before),
         "," | ":" | ";" => false,
-        _ => rest[0].ends_paragraph(),
+        _ => space.ends_paragraph(),
     }
 }
 
@@ -68,7 +75,7 @@ fn follows_list_number(before: &[Token]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tokens::tokenize;
+    use crate::tokens::{keep_text, tokenize};
 
     #[test]
     fn capitalize_sentences_only_changes_the_first_words() {
@@ -89,11 +96,11 @@ mod tests {
         ];
 
         for (text, expected) in cases {
-            let tokens = tokenize(text);
-            let texts: Vec<_> = tokens.iter().map(|token| token.text.to_owned()).collect();
+            let corrected: Vec<_> = tokenize(text).into_iter().map(keep_text).collect();
 
-            let actual = capitalize_sentences(&tokens, &texts).concat();
+            let capitalized = capitalize_sentences(&corrected);
 
+            let actual: String = capitalized.into_iter().map(|token| token.text).collect();
             assert_eq!(actual, expected);
         }
     }
