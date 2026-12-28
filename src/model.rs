@@ -25,6 +25,9 @@ const SENTENCES_WEIGHT: f64 = 0.7;
 /// Probability of a known word that is absent from the sentences and that the
 /// lexicon never met.
 const MIN_WORD_PROBABILITY: f64 = 1e-9;
+/// An English word is known from this count on. Rarer ones are often misspelled,
+/// or words of other languages.
+const MIN_ENGLISH_COUNT: u64 = 100;
 
 const SCHEMA: &str = "
     CREATE TABLE entries (
@@ -43,6 +46,9 @@ const SCHEMA: &str = "
     ) WITHOUT ROWID;
     CREATE TABLE pronunciations (
         pronunciation TEXT, text TEXT, PRIMARY KEY (pronunciation, text)
+    ) WITHOUT ROWID;
+    CREATE TABLE english_words (
+        text TEXT PRIMARY KEY, probability REAL NOT NULL
     ) WITHOUT ROWID;
     CREATE TABLE graphemes (id INTEGER PRIMARY KEY, letters TEXT, sounds TEXT);
     -- The context holds the identifiers of the graphemes before this one, if any.
@@ -108,6 +114,14 @@ pub struct LexiconWord {
     pub pronunciations: BTreeSet<Pronunciation>,
 }
 
+/// An English word with its number of occurrences in a set of texts.
+#[derive(Debug, PartialEq, Eq)]
+pub struct EnglishWord {
+    /// In lowercase.
+    pub text: String,
+    pub count: u64,
+}
+
 /// What a model is built from.
 #[derive(Debug, Default)]
 pub struct ModelSources {
@@ -116,6 +130,7 @@ pub struct ModelSources {
     pub lexicon: Lexicon,
     /// The graphemes of French words.
     pub graphemes: Vec<Vec<Grapheme>>,
+    pub english_words: Vec<EnglishWord>,
 }
 
 /// Builds a model in an empty database.
@@ -129,6 +144,7 @@ pub fn build_model(mut connection: Connection, sources: &ModelSources) -> Result
     insert_compounds(&transaction, &counts.compounds, lexicon)?;
     insert_expressions(&transaction, lexicon)?;
     insert_pronunciations(&transaction, lexicon)?;
+    insert_english_words(&transaction, &sources.english_words)?;
     insert_graphemes(&transaction, &compute_probabilities(&sources.graphemes))?;
     insert_pairs(&transaction, &counts.pairs)?;
     insert_triples(&transaction, &counts.triples)?;
@@ -278,6 +294,16 @@ fn insert_pronunciations(connection: &Connection, lexicon: &Lexicon) -> Result<(
     Ok(())
 }
 
+fn insert_english_words(connection: &Connection, words: &[EnglishWord]) -> Result<()> {
+    let total: u64 = words.iter().map(|word| word.count).sum();
+    let mut insertion =
+        connection.prepare("INSERT INTO english_words (text, probability) VALUES (?, ?)")?;
+    for word in words.iter().filter(|word| word.count >= MIN_ENGLISH_COUNT) {
+        insertion.execute(params![word.text, word.count as f64 / total as f64])?;
+    }
+    Ok(())
+}
+
 /// Inserts the probability of each last grapheme of a sequence after the others,
 /// and the graphemes themselves.
 fn insert_graphemes(
@@ -337,11 +363,26 @@ pub mod tests {
     use super::*;
 
     pub fn build(sentences: &[&str], lexicon: &[(&str, f64)]) -> Model {
+        build_with_english(sentences, lexicon, &[])
+    }
+
+    pub fn build_with_english(
+        sentences: &[&str],
+        lexicon: &[(&str, f64)],
+        english_words: &[(&str, u64)],
+    ) -> Model {
         let sources = ModelSources {
             sentences: sentences.iter().map(|text| text.to_string()).collect(),
             lexicon: lexicon
                 .iter()
                 .map(|(word, frequency)| (word.to_string(), build_word(*frequency)))
+                .collect(),
+            english_words: english_words
+                .iter()
+                .map(|(text, count)| EnglishWord {
+                    text: text.to_string(),
+                    count: *count,
+                })
                 .collect(),
             ..ModelSources::default()
         };

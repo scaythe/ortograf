@@ -124,14 +124,21 @@ file is optional, and `config.example.toml` is an example of it.
    word typed without its diacritics, the correction adds them, even if that
    word is rare. An unknown word with a capital inside a sentence is an
    exception, because it can be a name. The correction either leaves it as it
-   is, or only adds diacritics, apostrophes or hyphens. The correction then
-   keeps the most probable sequence of words in each sentence. The probability
-   of a word depends on the two words before it
-6. A typed word that exists is replaced only by a word that is much more
+   is, or only adds diacritics, apostrophes or hyphens.
+
+   The correction then keeps the most probable sequence of words in each
+   sentence. The probability of a word depends on the two words before it
+6. An unknown word that is common in English, such as "layer", can stay as it
+   is. The more frequent it is in English, the more likely it is to stay. An
+   English word that is also a French word without its diacritics, such as
+   "immediate", only stays when it is much more frequent than the French word.
+   "l", "d" and "qu" are separated from the English word after them:
+   "lunderscore" gives "l'underscore"
+7. A typed word that exists is replaced only by a word that is much more
    probable. The difference must be greater for a word with other letters, such
    as "salle" for "sale", than for a word with other accents, such as "passé"
    for "passe"
-7. The first word of each sentence and of each paragraph gets a capital. After a
+8. The first word of each sentence and of each paragraph gets a capital. After a
    line that ends with a comma or a colon, such as the greeting of a letter, the
    first word stays as it is. So does the first word of a list item or of a
    title
@@ -143,8 +150,9 @@ file is optional, and `config.example.toml` is an example of it.
   correction can choose the wrong one
 - A name that is also a common word, such as "Pierre", does not get its capital
 - An English or technical word can be replaced by a French one that is spelled
-  or sounds like it, such as "git" by "gît" and "commits" by "commis". To
-  prevent this, mark the word or add it to the settings
+  or sounds like it, such as "git" by "gît" and "commits" by "commis", when the
+  French word is much more frequent. To prevent this, mark the word or add it to
+  the settings
 
 ## Development
 
@@ -154,7 +162,7 @@ checks the format of the files. `mise run fmt` formats the files.
 
 ## Data
 
-The model is built from three public sources, each under its own license:
+The model is built from these public sources, each under its own license:
 
 - [Lexique](http://www.lexique.org), a lexicon of French with the pronunciation
   of the words, under CC BY-SA 4.0
@@ -162,6 +170,9 @@ The model is built from three public sources, each under its own license:
   Lexique split into groups of letters with their sounds, under CC BY-SA 4.0
 - The French sentences of [Tatoeba](https://tatoeba.org), under the licenses
   that its [downloads page](https://tatoeba.org/downloads) describes
+- The English words of
+  [FrequencyWords](https://github.com/hermitdave/FrequencyWords), with their
+  frequency in the subtitles of films, under CC BY-SA 4.0
 
 ## License
 

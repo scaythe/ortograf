@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use anyhow::Result;
 
 use crate::dictionary::Dictionary;
+use crate::elision::elide_before;
 use crate::pronouncer::Pronouncer;
 use crate::pronunciation::{SimilarText, find_by_pronunciation};
 use crate::settings::Settings;
@@ -14,6 +15,8 @@ use crate::spelling::find_by_spelling;
 use crate::tokens::{HYPHEN, Token, TokenKind, tokenize};
 use crate::words::{capitalize, copy_style, normalize_word};
 
+/// The elided words that can come before a noun, as English words often are.
+const ELIDED_BEFORE_ENGLISH: [&str; 3] = ["d", "l", "qu"];
 const SINGLE_SPACE: &str = " ";
 /// The number of words of the longest expressions of Lexique, such as "fur et à
 /// mesure".
@@ -50,6 +53,12 @@ pub enum Origin {
     /// A text that sounds like the typed one, with the probability that the typed
     /// one is pronounced so.
     Pronunciation { probability: f64 },
+    /// The typed text, which is an English word, or an elided word before it. The
+    /// probability is the one of the word in English texts.
+    English { probability: f64 },
+    /// The typed text, which is an English word, but which is also a French word
+    /// without its diacritics.
+    EnglishHomograph { probability: f64 },
 }
 
 /// A part of a reading. "l'homme" has two of them. A space has none.
@@ -275,10 +284,74 @@ impl ReadingFinder<'_> {
         }
         let mut readings = self.read_similar_words(sentence, index)?;
         let lacks_diacritics = |reading: &Reading| lacks_only_diacritics(typed, &reading.text);
-        if can_be_name(sentence, index) || !readings.iter().any(lacks_diacritics) {
-            readings.push(keep(typed));
+        if readings.iter().any(lacks_diacritics) {
+            readings.extend(self.keep_homograph(sentence, index)?);
+        } else {
+            readings.extend(self.keep_unknown_word(sentence, index)?);
         }
         Ok(readings)
+    }
+
+    /// Keeps an unknown word that is also a French word without its diacritics, if
+    /// it can be an English word or a name.
+    fn keep_homograph(&self, sentence: &[Token], index: usize) -> Result<Option<Reading>> {
+        let typed = sentence[index].text;
+        if let Some(probability) = self.find_english_probability(typed)? {
+            return Ok(Some(keep_as(
+                typed,
+                Origin::EnglishHomograph { probability },
+            )));
+        }
+        Ok(can_be_name(sentence, index).then(|| keep(typed)))
+    }
+
+    /// Keeps the letters of an unknown word, but separates an elided word from an
+    /// English one, as in "l'underscore".
+    fn keep_unknown_word(&self, sentence: &[Token], index: usize) -> Result<Vec<Reading>> {
+        let typed = sentence[index].text;
+        if let Some(probability) = self.find_english_probability(typed)? {
+            return Ok(vec![keep_as(typed, Origin::English { probability })]);
+        }
+        if can_be_name(sentence, index) {
+            return Ok(vec![keep(typed)]);
+        }
+        let elided_readings = self.read_elided_english_word(typed)?;
+        if elided_readings.is_empty() {
+            return Ok(vec![keep(typed)]);
+        }
+        Ok(elided_readings)
+    }
+
+    fn read_elided_english_word(&self, typed: &str) -> Result<Vec<Reading>> {
+        let word = normalize_word(typed);
+        let mut readings = Vec::new();
+        for elided in ELIDED_BEFORE_ENGLISH {
+            readings.extend(self.read_english_word_after(elided, typed, &word)?);
+        }
+        Ok(readings)
+    }
+
+    fn read_english_word_after(
+        &self,
+        elided: &str,
+        typed: &str,
+        word: &str,
+    ) -> Result<Option<Reading>> {
+        let Some(english) = word.strip_prefix(elided) else {
+            return Ok(None);
+        };
+        let Some(text) = elide_before(elided, english) else {
+            return Ok(None);
+        };
+        let read =
+            |probability| keep_as(&copy_style(typed, &text), Origin::English { probability });
+        Ok(self.find_english_probability(english)?.map(read))
+    }
+
+    /// Returns the probability of a typed word in English texts.
+    fn find_english_probability(&self, typed: &str) -> Result<Option<f64>> {
+        self.dictionary
+            .find_english_probability(&normalize_word(typed))
     }
 
     /// Returns the readings of an unknown word. Many words can sound like it, so
@@ -332,10 +405,8 @@ impl ReadingFinder<'_> {
             .map(|token| self.write_word(token.text))
             .collect::<Result<_>>()?;
         let is_typed = text == normalize_word(typed);
-        Ok(Reading {
-            origin: if is_typed { Origin::Typed } else { origin },
-            ..keep(&copy_style(typed, &words))
-        })
+        let origin = if is_typed { Origin::Typed } else { origin };
+        Ok(keep_as(&copy_style(typed, &words), origin))
     }
 
     fn write_word(&self, word: &str) -> Result<String> {
@@ -403,6 +474,10 @@ fn is_joined(sentence: &[Token], index: usize) -> bool {
 
 /// Reads a text as it is.
 fn keep(text: &str) -> Reading {
+    keep_as(text, Origin::Kept)
+}
+
+fn keep_as(text: &str, origin: Origin) -> Reading {
     let parts = tokenize(text)
         .iter()
         .filter(|token| !token.is_space())
@@ -411,7 +486,7 @@ fn keep(text: &str) -> Reading {
     Reading {
         text: text.to_owned(),
         parts,
-        origin: Origin::Kept,
+        origin,
     }
 }
 
@@ -435,7 +510,7 @@ fn keep_space(text: &str) -> Reading {
 mod tests {
     use super::*;
     use crate::model::Model;
-    use crate::model::tests::build;
+    use crate::model::tests::{build, build_with_english};
 
     #[test]
     fn find_readings_lists_what_each_token_can_stand_for() {
@@ -519,6 +594,44 @@ mod tests {
             let actual = find_texts(text, typed, &model);
 
             assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn find_readings_recognizes_the_english_words() {
+        let english = [("layer", 500), ("immediate", 250), ("un", 250)];
+        let model = build_with_english(&["Un."], &[("un", 1.0), ("immédiate", 1.0)], &english);
+        let cases = [
+            ("layer", Origin::English { probability: 0.5 }),
+            ("immediate", Origin::EnglishHomograph { probability: 0.25 }),
+            ("dlayer", Origin::Kept),
+            ("un", Origin::Typed),
+        ];
+
+        for (typed, expected) in cases {
+            let readings = find_word_readings(typed, typed, &model);
+            let actual = readings
+                .last()
+                .map(|reading| (&reading.text[..], reading.origin));
+
+            assert_eq!(actual, Some((typed, expected)));
+        }
+    }
+
+    #[test]
+    fn find_readings_separates_an_elided_word_from_an_english_one() {
+        let model = build_with_english(&["Un."], &[("un", 1.0)], &[("underscore", 100)]);
+        let cases = [
+            ("lunderscore", "lunderscore", "l'underscore"),
+            ("Lunderscore", "Lunderscore", "L'underscore"),
+            ("un Lunderscore", "Lunderscore", "Lunderscore"),
+            ("junderscore", "junderscore", "junderscore"),
+        ];
+
+        for (text, typed, expected) in cases {
+            let actual = find_texts(text, typed, &model);
+
+            assert_eq!(actual, [expected], "{text}");
         }
     }
 

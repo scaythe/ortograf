@@ -154,6 +154,7 @@ mod tests {
             lexicon: words.iter().map(|word| build_word(word)).collect(),
             // The model leaves out the words with a rare grapheme.
             graphemes: vec![words; MIN_GRAPHEME_COUNT].concat(),
+            ..ModelSources::default()
         };
         build_model(Connection::open_in_memory().unwrap(), &sources).unwrap()
     }

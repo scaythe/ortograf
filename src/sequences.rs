@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 
 use crate::readings::Origin;
-use crate::statistics::{Entry, PrecedingEntries, Statistics};
+use crate::statistics::{Entry, PrecedingEntries, Statistics, UNKNOWN_WORD_PROBABILITY};
 
 /// Number of sequences of readings kept after each token of a sentence.
 const KEPT_SEQUENCES: usize = 40;
@@ -20,6 +20,9 @@ const OTHER_LETTERS_HANDICAP: f64 = 3.0;
 /// probable, on top of the probability of its pronunciation. Without this, it
 /// would replace too many foreign words.
 const PRONUNCIATION_HANDICAP: f64 = 10.0;
+/// An English word that only lacks the diacritics of a French one, such as
+/// "immediate" for "immédiate", is made this many times less probable.
+const ENGLISH_HOMOGRAPH_HANDICAP: f64 = 100.0;
 
 /// What the statistics know of a reading.
 pub struct ReadingEntries {
@@ -119,6 +122,10 @@ fn weigh_origin(origin: Origin) -> f64 {
         Origin::Typed => MIN_REPLACEMENT_RATIO.ln(),
         Origin::Kept | Origin::Spelling => 0.0,
         Origin::OtherLetters => -OTHER_LETTERS_HANDICAP.ln(),
+        Origin::English { probability } => (probability / UNKNOWN_WORD_PROBABILITY).ln(),
+        Origin::EnglishHomograph { probability } => {
+            (probability / UNKNOWN_WORD_PROBABILITY / ENGLISH_HOMOGRAPH_HANDICAP).ln()
+        }
         Origin::Pronunciation { probability } => (probability / PRONUNCIATION_HANDICAP).ln(),
     }
 }

@@ -224,6 +224,7 @@ mod tests {
             sentences: vec!["Oui.".to_owned()],
             lexicon: [("oui".to_owned(), word)].into(),
             graphemes: [vec![hard; 3], vec![soft; 9]].concat(),
+            ..ModelSources::default()
         };
         build_model(Connection::open_in_memory().unwrap(), &sources).unwrap()
     }

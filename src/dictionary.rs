@@ -1,6 +1,7 @@
-//! The known French words, by their text and by their simplified form.
+//! The known words: the French ones, by their text and by their simplified form,
+//! and the English ones, by their text.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 
 use crate::pronunciation::Pronunciation;
@@ -16,6 +17,7 @@ impl<'a> Dictionary<'a> {
         Self { connection }
     }
 
+    /// Tells whether a French word is known.
     pub fn contains(&self, word: &str) -> Result<bool> {
         let mut query = self
             .connection
@@ -32,7 +34,7 @@ impl<'a> Dictionary<'a> {
         Ok(is_name.unwrap_or(false))
     }
 
-    /// Returns the words that have this simplified form.
+    /// Returns the French words that have this simplified form.
     pub fn find_words(&self, form: &SimplifiedForm) -> Result<Vec<String>> {
         self.find_texts(
             "SELECT text FROM entries WHERE form = ? ORDER BY id",
@@ -65,6 +67,15 @@ impl<'a> Dictionary<'a> {
         )
     }
 
+    /// Returns the probability of a word in English texts, if it is known there.
+    pub fn find_english_probability(&self, word: &str) -> Result<Option<f64>> {
+        let mut query = self
+            .connection
+            .prepare_cached("SELECT probability FROM english_words WHERE text = ?")
+            .context("the model lacks the English words: build it again")?;
+        Ok(query.query_row([word], |row| row.get(0)).optional()?)
+    }
+
     fn find_texts(&self, query: &str, key: &str) -> Result<Vec<String>> {
         let mut query = self.connection.prepare_cached(query)?;
         let texts = query.query_map([key], |row| row.get("text"))?;
@@ -75,7 +86,7 @@ impl<'a> Dictionary<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::tests::build;
+    use crate::model::tests::{build, build_with_english};
 
     #[test]
     fn find_words_returns_the_words_of_the_lexicon_and_of_the_sentences() {
@@ -143,6 +154,21 @@ mod tests {
                 .unwrap();
 
             assert_eq!(actual, [expected]);
+        }
+    }
+
+    #[test]
+    fn find_english_probability_ignores_a_rare_word() {
+        let model = build_with_english(
+            &["Oui."],
+            &[("oui", 1.0)],
+            &[("layer", 300), ("teh", 99), ("the", 201)],
+        );
+
+        for (word, expected) in [("layer", Some(0.5)), ("teh", None), ("xyzzy", None)] {
+            let actual = model.dictionary().find_english_probability(word).unwrap();
+
+            assert_eq!(actual, expected, "{word}");
         }
     }
 

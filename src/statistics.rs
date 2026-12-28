@@ -9,7 +9,7 @@ pub const SENTENCE_END: &str = "<end>";
 pub const VERBATIM: &str = "<verbatim>";
 
 /// Probability of a word that the model does not know.
-const UNKNOWN_WORD_PROBABILITY: f64 = 1e-8;
+pub const UNKNOWN_WORD_PROBABILITY: f64 = 1e-8;
 /// Factor applied each time that a sequence was never met, and that the
 /// statistics use one word of context less ("stupid backoff").
 const BACKOFF: f64 = 0.4;

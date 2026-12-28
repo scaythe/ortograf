@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use bzip2::read::MultiBzDecoder;
 
 use crate::graphemes::Grapheme;
-use crate::model::{Lexicon, LexiconWord};
+use crate::model::{EnglishWord, Lexicon, LexiconWord};
 use crate::pronunciation::Pronunciation;
 
 const LEXICON_URL: &str = "https://www.lexique.org/databases/Lexique383/Lexique383.tsv";
@@ -25,6 +25,10 @@ const GRAPHEMES_COLUMN: &str = "assoc";
 const SENTENCES_URL: &str =
     "https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences.tsv.bz2";
 
+/// The words of the English subtitles of films, with their count.
+const ENGLISH_WORDS_URL: &str = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/\
+     525f9b560de45753a5ea01069454e72e9aa541c6/content/2018/en/en_full.txt";
+
 /// Downloads the words of Lexique, with their frequency and their
 /// pronunciations.
 pub fn fetch_lexicon() -> Result<Lexicon> {
@@ -41,6 +45,11 @@ pub fn fetch_sentences() -> Result<Vec<String>> {
     parse_sentences(BufReader::new(MultiBzDecoder::new(download(
         SENTENCES_URL,
     )?)))
+}
+
+/// Downloads the English words of FrequencyWords.
+pub fn fetch_english_words() -> Result<Vec<EnglishWord>> {
+    parse_english_words(BufReader::new(download(ENGLISH_WORDS_URL)?))
 }
 
 fn download(url: &str) -> Result<impl Read + use<>> {
@@ -157,6 +166,21 @@ fn parse_sentences(content: impl BufRead) -> Result<Vec<String>> {
     Ok(sentences)
 }
 
+/// Reads lines made of a word and its count, separated by a space.
+fn parse_english_words(content: impl BufRead) -> Result<Vec<EnglishWord>> {
+    let read = |line: std::io::Result<String>| {
+        let line = line?;
+        let parts = line.split_once(' ');
+        let (text, count) =
+            parts.with_context(|| format!("incomplete line in the English words: {line}"))?;
+        Ok(EnglishWord {
+            text: text.to_owned(),
+            count: count.parse()?,
+        })
+    };
+    content.lines().map(read).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +227,21 @@ mod tests {
         let actual = parse_sentences("1\tfra\tBonjour.\n".as_bytes()).unwrap();
 
         assert_eq!(actual, ["Bonjour."]);
+    }
+
+    #[test]
+    fn parse_english_words_reads_the_counts() {
+        let actual = parse_english_words("you 12\nlayer 3\n".as_bytes()).unwrap();
+
+        let expected = [("you", 12), ("layer", 3)].map(|(text, count)| EnglishWord {
+            text: text.to_owned(),
+            count,
+        });
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn parse_english_words_rejects_a_word_without_a_count() {
+        assert!(parse_english_words("you\n".as_bytes()).is_err());
     }
 }
