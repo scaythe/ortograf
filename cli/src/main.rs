@@ -15,15 +15,8 @@ use commands::correct::{correct, correct_with_changes};
 use commands::evaluate::evaluate;
 use commands::readings::list_readings;
 
-/// The version given to the compilation, which only the releases have.
-const VERSION: &str = match option_env!("ORTOGRAF_VERSION") {
-    Some(version) => version,
-    None => "development",
-};
-
-/// Restores the standard spelling of French typed in a simplified spelling.
 #[derive(Parser)]
-#[command(name = "ortograf", version = VERSION)]
+#[command(name = "ortograf", version = ortograf::VERSION, about = ortograf::DESCRIPTION)]
 struct Arguments {
     #[command(subcommand)]
     command: Command,

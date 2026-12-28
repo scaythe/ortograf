@@ -35,3 +35,10 @@ pub mod statistics;
 pub mod tokens;
 pub mod user_files;
 mod words;
+
+pub const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");
+/// The version given to the compilation, which only the releases have.
+pub const VERSION: &str = match option_env!("ORTOGRAF_VERSION") {
+    Some(version) => version,
+    None => "development",
+};

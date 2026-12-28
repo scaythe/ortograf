@@ -3,6 +3,7 @@ name = "ortograf-cli"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+repository.workspace = true
 description = "The ortograf command, which corrects texts and builds the model"
 
 [[bin]]

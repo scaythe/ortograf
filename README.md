@@ -103,6 +103,26 @@ To compile the `ortograf` command instead, install the tools of `mise.toml` with
 The model is `ortograf/model.sqlite` in the data directory of the user,
 `~/.local/share` by default on Linux.
 
+## Window
+
+The `ortograf-gui` program opens a window that shows the correction of a text
+while it is typed. It needs GNOME. Without a model, it first builds one, as
+`ortograf build` does. The releases only contain the `ortograf` command. To
+compile the window, run `mise run build-gui`, which needs podman and writes the
+program `target/gui/release/ortograf-gui`. To open the window from any
+application, add a custom shortcut for this program in the settings of GNOME.
+
+- The `Insert` button, or Ctrl+Enter, closes the window and pastes the corrected
+  text in the application used before. The first time, GNOME asks for the
+  permission to control the keyboard. The program pastes with Shift+Insert, so
+  this shortcut must paste the clipboard in that application
+- The `Copy` button, or Ctrl+Shift+Enter, copies the corrected text and closes
+  the window
+- The list at the top left chooses the format of the result
+- Ctrl+Q or Ctrl+W closes the window and drops the text
+
+The two buttons replace the content of the clipboard.
+
 ## Settings
 
 `ortograf/config.toml`, in the configuration directory of the user, `~/.config`
@@ -166,7 +186,8 @@ of a word. The correction then uses the rest of the sentence to choose one.
 The correction can also be used as a library, and `lib/src/lib.rs` lists its
 steps. `mise run test` runs the tests. `mise run lint` runs clippy on the code
 and arbitre on the workflows, and checks the format of the files. `mise run fmt`
-formats the files.
+formats the files. `mise run lint-gui` runs clippy on the code of the window, in
+the container that `mise run build-gui` uses.
 
 To publish a release, run the "Release" workflow from the Actions tab of GitHub,
 and give it the version, such as `0.1.0`. It checks the code, compiles the

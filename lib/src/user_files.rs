@@ -14,6 +14,10 @@ pub fn open_model() -> Result<Model> {
     Model::open(&find_model_path()?)
 }
 
+pub fn has_model() -> Result<bool> {
+    Ok(find_model_path()?.exists())
+}
+
 /// Builds the model in a temporary file, so that a failure keeps the current
 /// one.
 pub fn replace_model(sources: &ModelSources) -> Result<()> {

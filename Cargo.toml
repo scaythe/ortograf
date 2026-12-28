@@ -1,13 +1,17 @@
 [workspace]
-members = ["cli", "lib"]
+members = ["cli", "gui", "lib"]
+# The compilation of gui needs the development files of GTK.
+default-members = ["lib", "cli"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
 license = "MIT"
 publish = false
+repository = "https://github.com/scaythe/ortograf"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
+dirs = "7.0.0"
 ortograf = { path = "lib" }
 serde = { version = "1.0.230", features = ["derive"] }
