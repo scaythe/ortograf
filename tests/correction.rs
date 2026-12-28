@@ -18,10 +18,11 @@ const SENTENCES: [&str; 8] = [
     "Une assiette sale.",
 ];
 const SETTINGS: &str = r#"
-    words = ["git", "Zoé"]
+    words = ["git", "Zoé", "ij"]
     [abbreviations]
     ds = "dans"
     ajd = "aujourd'hui"
+    ide = "IntelliJ"
 "#;
 
 #[test]
@@ -79,6 +80,10 @@ fn correct_keeps_the_text_between_double_quotation_marks() {
 fn correct_applies_the_settings() {
     assert_eq!(correct("git"), "git");
     assert_eq!(correct("zoe"), "Zoé");
+    assert_eq!(correct("dij"), "d'ij");
+    assert_eq!(correct("qij"), "qu'ij");
+    assert_eq!(correct("dgit"), "dgit");
+    assert_eq!(correct("lide"), "l'IntelliJ");
     assert_eq!(
         correct("Ds l'apartement ajd"),
         "Dans l'appartement aujourd'hui"

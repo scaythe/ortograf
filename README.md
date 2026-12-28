@@ -111,7 +111,8 @@ file is optional, and `config.example.toml` is an example of it.
 1. The text is split into words. Marked words, text between two `"`, addresses,
    paths, identifiers and acronyms stay as they are
 2. An abbreviation of the settings is replaced by its full text, and a word of
-   the settings gets the spelling that it has there
+   the settings gets the spelling that it has there. Both are also recognized
+   after "l", "d" or "qu": with "API" in the settings, "lapi" gives "l'API"
 3. An expression of the lexicon typed as separate words, such as "sine qua non",
    is corrected as a whole
 4. A known word typed with diacritics, such as "où", stays as it is. So does a

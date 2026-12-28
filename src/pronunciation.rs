@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 
 use crate::dictionary::Dictionary;
-use crate::elision::{ELIDED_WORDS, elide_before};
+use crate::elision::{ELIDED_WORDS, elide_before, strip_elided};
 use crate::graphemes::simplify_phoneme;
 use crate::pronouncer::Pronouncer;
 use crate::simplify::SimplifiedForm;
@@ -64,13 +64,6 @@ pub fn find_by_pronunciation(
         texts.extend(words.iter().filter_map(|similar| similar.elide(elided)));
     }
     Ok(texts)
-}
-
-/// Returns what follows an elided word, whose "qu" can be typed "q".
-fn strip_elided<'a>(word: &'a str, elided: &str) -> Option<&'a str> {
-    word.strip_prefix(elided)
-        .or_else(|| word.strip_prefix(&elided.replace("qu", "q")))
-        .filter(|rest| !rest.is_empty())
 }
 
 fn find_words(

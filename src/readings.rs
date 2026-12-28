@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use anyhow::Result;
 
 use crate::dictionary::Dictionary;
-use crate::elision::elide_before;
+use crate::elision::{elide_before, strip_elided};
 use crate::pronouncer::Pronouncer;
 use crate::pronunciation::{SimilarText, find_by_pronunciation};
 use crate::settings::Settings;
@@ -15,8 +15,8 @@ use crate::spelling::find_by_spelling;
 use crate::tokens::{HYPHEN, Token, TokenKind, tokenize};
 use crate::words::{capitalize, copy_style, normalize_word};
 
-/// The elided words that can come before a noun, as English words often are.
-const ELIDED_BEFORE_ENGLISH: [&str; 3] = ["d", "l", "qu"];
+/// The elided words that can come before a noun.
+const ELIDED_BEFORE_NOUNS: [&str; 3] = ["d", "l", "qu"];
 const SINGLE_SPACE: &str = " ";
 /// The number of words of the longest expressions of Lexique, such as "fur et à
 /// mesure".
@@ -278,9 +278,8 @@ impl ReadingFinder<'_> {
         if typed.chars().count() == 1 {
             return Ok(vec![keep(typed)]);
         }
-        let form = SimplifiedForm::of(typed);
-        if let Some(word) = self.settings.find_word_by_form(&form) {
-            return Ok(vec![keep(&copy_style(typed, word))]);
+        if let Some(text) = self.find_settings_text(typed) {
+            return Ok(vec![keep(&copy_style(typed, &text))]);
         }
         let mut readings = self.read_similar_words(sentence, index)?;
         let lacks_diacritics = |reading: &Reading| lacks_only_diacritics(typed, &reading.text);
@@ -290,6 +289,24 @@ impl ReadingFinder<'_> {
             readings.extend(self.keep_unknown_word(sentence, index)?);
         }
         Ok(readings)
+    }
+
+    /// Returns the word of the settings that has the simplified form of a typed
+    /// word. The typed word can also be an elided word followed by a word or an
+    /// abbreviation of the settings.
+    fn find_settings_text(&self, typed: &str) -> Option<String> {
+        if let Some(word) = self.settings.find_word_by_form(&SimplifiedForm::of(typed)) {
+            return Some(word.to_owned());
+        }
+        let typed = normalize_word(typed);
+        ELIDED_BEFORE_NOUNS.iter().find_map(|elided| {
+            let rest = strip_elided(&typed, elided)?;
+            let text = self
+                .settings
+                .expand(rest)
+                .or_else(|| self.settings.find_word_by_form(&SimplifiedForm::of(rest)))?;
+            elide_before(elided, text)
+        })
     }
 
     /// Keeps an unknown word that is also a French word without its diacritics, if
@@ -325,7 +342,7 @@ impl ReadingFinder<'_> {
     fn read_elided_english_word(&self, typed: &str) -> Result<Vec<Reading>> {
         let word = normalize_word(typed);
         let mut readings = Vec::new();
-        for elided in ELIDED_BEFORE_ENGLISH {
+        for elided in ELIDED_BEFORE_NOUNS {
             readings.extend(self.read_english_word_after(elided, typed, &word)?);
         }
         Ok(readings)

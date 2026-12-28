@@ -24,6 +24,13 @@ fn allows_elision(elided: &str, word: &str) -> bool {
     word.starts_with('h') || form.as_str().starts_with(|letter| VOWELS.contains(letter))
 }
 
+/// Returns what follows an elided word, whose "qu" can be typed "q".
+pub fn strip_elided<'a>(word: &'a str, elided: &str) -> Option<&'a str> {
+    word.strip_prefix(elided)
+        .or_else(|| word.strip_prefix(&elided.replace("qu", "q")))
+        .filter(|rest| !rest.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
