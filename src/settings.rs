@@ -8,8 +8,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use crate::model::normalize_word;
 use crate::simplify::SimplifiedForm;
+use crate::tokens::normalize_word;
 
 /// The settings file, as it is written.
 #[derive(Debug, Default, Deserialize)]

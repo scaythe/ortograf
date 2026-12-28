@@ -7,7 +7,7 @@ use unicode_normalization::char::is_combining_mark;
 /// Letters that are simplified when doubled. A double s stays, because it does
 /// not sound like a single one: "poisson" and "poison".
 const SIMPLIFIED_DOUBLES: &str = "bcdfglmnprtz";
-const VOWELS: &str = "aeiouy";
+pub const VOWELS: &str = "aeiouy";
 /// Shorter words only lose their diacritics, because the other rules would
 /// merge too many of them, such as "ah" and "a".
 const MIN_SIMPLIFIED_LENGTH: usize = 3;
@@ -30,6 +30,14 @@ impl SimplifiedForm {
         let letters = shorten_qu(&letters);
         let letters = replace_final_x(&letters);
         Self(simplify_doubles(&letters))
+    }
+
+    /// Returns what follows an elided word, such as "l'", at the start of this
+    /// form, when the apostrophe is missing.
+    pub fn strip_elided(&self, elided: &str) -> Option<Self> {
+        let elided = Self::of(elided);
+        let rest = self.0.strip_prefix(elided.0.trim_end_matches('\''))?;
+        (!rest.is_empty()).then(|| Self(rest.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -142,6 +150,26 @@ mod tests {
     fn of_only_removes_the_diacritics_of_short_words() {
         for (word, expected) in [("ah", "ah"), ("là", "la"), ("à", "a"), ("", "")] {
             assert_eq!(SimplifiedForm::of(word).as_str(), expected, "{word}");
+        }
+    }
+
+    #[test]
+    fn strip_elided_finds_the_rest_of_the_form() {
+        let cases = [
+            ("lome", "l'", Some("ome")),
+            ("qil", "qu'", Some("il")),
+            ("l", "l'", None),
+            ("mer", "l'", None),
+        ];
+
+        for (word, elided, expected) in cases {
+            let actual = SimplifiedForm::of(word).strip_elided(elided);
+
+            assert_eq!(
+                actual.as_ref().map(SimplifiedForm::as_str),
+                expected,
+                "{word}"
+            );
         }
     }
 }

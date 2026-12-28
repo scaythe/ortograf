@@ -4,10 +4,9 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Code between backquotes, a space, a run of other characters, or a lone
-/// backquote.
+/// A block of code, a run of spaces, or a run of other characters.
 static CHUNK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)```.*?```|`[^`\n]+`|\s+|[^\s`]+|`").unwrap());
+    LazyLock::new(|| Regex::new(r"^(?:(?s)```.*?```|\s+|\S+)").unwrap());
 
 /// Marks of an address, a path, an option, an identifier or a file name.
 static TECHNICAL: LazyLock<Regex> = LazyLock::new(|| {
@@ -17,15 +16,33 @@ static TECHNICAL: LazyLock<Regex> = LazyLock::new(|| {
 /// A word, with the apostrophe of an elision, a number, or another character.
 static PIECE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}+['’]?|\d+|.").unwrap());
 
-const SURROUNDING_PUNCTUATION: &str = "()[]«»“”\"'’,;:.!?…*_";
+const SURROUNDING_PUNCTUATION: &str = "()[]«»“”\"'’,;:.!?…*";
+/// The words that lose their last vowel before another one.
+pub const ELIDED_WORDS: [&str; 13] = [
+    "c'", "d'", "j'", "l'", "m'", "n'", "s'", "t'", "qu'", "jusqu'", "lorsqu'", "puisqu'",
+    "quoiqu'",
+];
+pub const HYPHEN: &str = "-";
 const APOSTROPHES: [char; 2] = ['\'', '’'];
+
+const ITALIC_MARKER: char = '_';
+const CODE_MARKER: char = '`';
+/// What can come just before a marker that opens, besides a space.
+const BEFORE_MARKER: &str = "([{«“\"'’*";
+/// What ends a marked word without being part of it. A closing parenthesis is
+/// part of a word that holds an opening one.
+const AFTER_MARKED_WORD: &str = ",;:.!?…»”\"'’]}*";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
     /// A word, or an elided word with its apostrophe, such as "l'".
     Word,
-    /// Code, an address, a path, an identifier or an acronym.
+    /// A block of code, an address, a path, an identifier or an acronym.
     Verbatim,
+    /// A word that an underscore precedes, or a text between two of them.
+    Italic,
+    /// A word that a backquote precedes, or a text between two of them.
+    Code,
     /// A punctuation mark or a number.
     Mark,
     Space,
@@ -37,29 +54,140 @@ pub struct Token<'a> {
     pub kind: TokenKind,
 }
 
-impl Token<'_> {
+impl<'a> Token<'a> {
+    pub fn is_space(&self) -> bool {
+        self.kind == TokenKind::Space
+    }
+
+    /// Tells whether the token can be a part of a compound.
+    pub fn is_word_or_hyphen(&self) -> bool {
+        self.kind == TokenKind::Word || self.text == HYPHEN
+    }
+
+    pub fn ends_paragraph(&self) -> bool {
+        self.is_space() && self.text.matches('\n').count() > 1
+    }
+
     pub fn ends_sentence(&self) -> bool {
         match self.kind {
             TokenKind::Mark => matches!(self.text, "." | "!" | "?" | "…"),
-            TokenKind::Space => self.text.matches('\n').count() > 1,
-            TokenKind::Word | TokenKind::Verbatim => false,
+            TokenKind::Space => self.ends_paragraph(),
+            TokenKind::Word | TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => false,
+        }
+    }
+
+    /// Returns the text of an italic or of a code without its markers.
+    pub fn content(&self) -> &'a str {
+        let Some(marker) = self.marker() else {
+            return self.text;
+        };
+        let content = self.text.strip_prefix(marker).unwrap_or(self.text);
+        content.strip_suffix(marker).unwrap_or(content)
+    }
+
+    /// Tells whether only one marker, before the word, marks it.
+    pub fn is_marked_once(&self) -> bool {
+        self.marker()
+            .is_some_and(|marker| !self.text.ends_with(marker))
+    }
+
+    fn marker(&self) -> Option<char> {
+        match self.kind {
+            TokenKind::Italic => Some(ITALIC_MARKER),
+            TokenKind::Code => Some(CODE_MARKER),
+            TokenKind::Word | TokenKind::Verbatim | TokenKind::Mark | TokenKind::Space => None,
         }
     }
 }
 
 /// Splits a text into tokens. Their texts, joined, give the whole text back.
 pub fn tokenize(text: &str) -> Vec<Token<'_>> {
-    CHUNK
-        .find_iter(text)
-        .flat_map(|chunk| tokenize_chunk(chunk.as_str()))
-        .collect()
+    let mut tokens = Vec::new();
+    let mut position = 0;
+    while position < text.len() {
+        let new_tokens = read_tokens(&text[..position], &text[position..]);
+        let length: usize = new_tokens.iter().map(|token| token.text.len()).sum();
+        // Without progress, the loop would fill the memory.
+        assert!(length > 0, "no token read at byte {position}");
+        position += length;
+        tokens.extend(new_tokens);
+    }
+    tokens
+}
+
+/// Reads the marked text or the chunk at the start of `rest`.
+fn read_tokens<'a>(before: &str, rest: &'a str) -> Vec<Token<'a>> {
+    if let Some(marked) = read_marked(before, rest) {
+        return vec![marked];
+    }
+    let chunk = CHUNK.find(rest).expect("the rest is not empty").as_str();
+    let holds_whitespace = chunk.contains(char::is_whitespace);
+    let end = if holds_whitespace {
+        None
+    } else {
+        find_marked(chunk, rest)
+    };
+    tokenize_chunk(&chunk[..end.unwrap_or(chunk.len())])
+}
+
+/// Finds the marked text that starts inside a chunk, after its first
+/// character.
+fn find_marked(chunk: &str, rest: &str) -> Option<usize> {
+    let positions = chunk.char_indices().map(|(position, _)| position);
+    positions
+        .skip(1)
+        .find(|position| read_marked(&rest[..*position], &rest[*position..]).is_some())
+}
+
+fn read_marked<'a>(before: &str, rest: &'a str) -> Option<Token<'a>> {
+    let can_open = |c: char| c.is_whitespace() || BEFORE_MARKER.contains(c);
+    if !before.chars().next_back().is_none_or(can_open) {
+        return None;
+    }
+    let (marker, kind) = match rest.chars().next()? {
+        ITALIC_MARKER => (ITALIC_MARKER, TokenKind::Italic),
+        CODE_MARKER => (CODE_MARKER, TokenKind::Code),
+        _ => return None,
+    };
+    let content = &rest[marker.len_utf8()..];
+    if !content.starts_with(|c: char| !c.is_whitespace() && c != marker) {
+        return None;
+    }
+    let length = find_closing_marker(content, marker)
+        .map(|position| position + marker.len_utf8())
+        .or_else(|| measure_marked_word(content))?;
+    Some(token(&rest[..marker.len_utf8() + length], kind))
+}
+
+/// Finds the next marker of the line, if it closes: a letter, a digit or an
+/// underscore must not follow it, and a space must not precede it.
+fn find_closing_marker(content: &str, marker: char) -> Option<usize> {
+    let line = content.lines().next()?;
+    let position = line.find(marker)?;
+    let follows_space = line[..position].ends_with(char::is_whitespace);
+    let precedes_word = line[position + marker.len_utf8()..].starts_with(is_word_character);
+    (!follows_space && !precedes_word).then_some(position)
+}
+
+fn is_word_character(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// Measures the word at the start of the content, without the punctuation that
+/// follows it.
+fn measure_marked_word(content: &str) -> Option<usize> {
+    let word = content.split(char::is_whitespace).next()?;
+    let closes_nothing = !word.contains('(');
+    let is_after = |c: char| AFTER_MARKED_WORD.contains(c) || (c == ')' && closes_nothing);
+    let word = word.trim_end_matches(is_after);
+    (!word.is_empty()).then_some(word.len())
 }
 
 fn tokenize_chunk(chunk: &str) -> Vec<Token<'_>> {
     if chunk.starts_with(char::is_whitespace) {
         return vec![token(chunk, TokenKind::Space)];
     }
-    if chunk.len() > 1 && chunk.starts_with('`') {
+    if chunk.starts_with("``") {
         return vec![token(chunk, TokenKind::Verbatim)];
     }
     let core = chunk.trim_matches(|c| SURROUNDING_PUNCTUATION.contains(c));
@@ -78,24 +206,31 @@ fn tokenize_chunk(chunk: &str) -> Vec<Token<'_>> {
 }
 
 fn split_pieces(chunk: &str) -> Vec<Token<'_>> {
-    let mut tokens = Vec::new();
-    let mut position = 0;
-    while let Some(piece) = PIECE.find_at(chunk, position) {
-        let text = remove_closing_quote(piece.as_str(), &chunk[piece.end()..]);
-        tokens.push(token(text, classify_piece(text)));
-        position = piece.start() + text.len();
-    }
-    tokens
+    PIECE
+        .find_iter(chunk)
+        .flat_map(|piece| split_closing_quote(piece.as_str(), &chunk[piece.end()..]))
+        .map(|text| token(text, classify_piece(text)))
+        .collect()
 }
 
-/// Leaves out the apostrophe that ends a word without eliding it, as in
+/// Splits off the apostrophe that ends a word without eliding it, as in
 /// 'mot'.
-fn remove_closing_quote<'a>(piece: &'a str, rest: &str) -> &'a str {
+fn split_closing_quote<'a>(piece: &'a str, rest: &str) -> Vec<&'a str> {
     let word = piece.trim_end_matches(APOSTROPHES);
-    if word.is_empty() || rest.starts_with(char::is_alphabetic) {
-        return piece;
+    let is_whole = word.is_empty() || word == piece;
+    if is_whole || rest.starts_with(char::is_alphabetic) || is_elided(piece) {
+        return vec![piece];
     }
-    word
+    vec![word, &piece[word.len()..]]
+}
+
+fn is_elided(piece: &str) -> bool {
+    ELIDED_WORDS.contains(&normalize_word(piece).as_str())
+}
+
+/// Writes a word in lowercase, with straight apostrophes.
+pub fn normalize_word(text: &str) -> String {
+    text.to_lowercase().replace('’', "'")
 }
 
 fn classify_piece(text: &str) -> TokenKind {
@@ -119,7 +254,7 @@ fn token(text: &str, kind: TokenKind) -> Token<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::TokenKind::{Mark, Verbatim, Word};
+    use super::TokenKind::{Code, Italic, Mark, Space, Verbatim, Word};
     use super::*;
 
     #[test]
@@ -131,10 +266,7 @@ mod tests {
                 "peut-etre",
                 vec![("peut", Word), ("-", Mark), ("etre", Word)],
             ),
-            (
-                "l'`a b`",
-                vec![("l", Word), ("'", Mark), ("`a b`", Verbatim)],
-            ),
+            ("l'`a b`", vec![("l'", Word), ("`a b`", Code)]),
             (
                 "(src/main.rs).",
                 vec![
@@ -153,13 +285,79 @@ mod tests {
 
         for (text, expected) in cases {
             let actual: Vec<_> = tokenize(text).iter().map(|t| (t.text, t.kind)).collect();
+
             assert_eq!(actual, expected, "{text}");
         }
     }
 
     #[test]
+    fn tokenize_keeps_every_short_text() {
+        const CHARACTERS: [&str; 9] = ["a", "l", "'", "`", "_", ".", "-", " ", "\n"];
+        let mut texts = vec![String::new()];
+        for _ in 0..5 {
+            texts = texts
+                .iter()
+                .flat_map(|text| CHARACTERS.map(|character| format!("{text}{character}")))
+                .collect();
+            for text in &texts {
+                let actual: String = tokenize(text).iter().map(|token| token.text).collect();
+
+                assert_eq!(actual, *text);
+            }
+        }
+    }
+
+    #[test]
+    fn tokenize_finds_the_marked_texts() {
+        let cases = [
+            ("_commit", vec![("_commit", Italic)]),
+            ("_commit.", vec![("_commit", Italic), (".", Mark)]),
+            ("_pull request_", vec![("_pull request_", Italic)]),
+            (
+                "_a _b_",
+                vec![("_a", Italic), (" ", Space), ("_b_", Italic)],
+            ),
+            ("l'_un", vec![("l'", Word), ("_un", Italic)]),
+            ("(_un)", vec![("(", Mark), ("_un", Italic), (")", Mark)]),
+            ("_snake_case", vec![("_snake_case", Italic)]),
+            ("snake_case", vec![("snake_case", Verbatim)]),
+            ("__init__", vec![("__init__", Verbatim)]),
+            ("`git add`", vec![("`git add`", Code)]),
+            (
+                "`a puis `b`",
+                vec![
+                    ("`a", Code),
+                    (" ", Space),
+                    ("puis", Word),
+                    (" ", Space),
+                    ("`b`", Code),
+                ],
+            ),
+            ("`main(),", vec![("`main()", Code), (",", Mark)]),
+        ];
+
+        for (text, expected) in cases {
+            let actual: Vec<_> = tokenize(text).iter().map(|t| (t.text, t.kind)).collect();
+
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn content_leaves_out_the_markers() {
+        for (text, expected) in [
+            ("_un", "un"),
+            ("_un deux_", "un deux"),
+            ("`x`", "x"),
+            ("mot", "mot"),
+        ] {
+            assert_eq!(tokenize(text)[0].content(), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn tokenize_keeps_the_whole_text() {
-        let text = "« Où ? » l’`été`…\n\n```\nlet a = 1;\n```\n\t`seul 'q' d'";
+        let text = "« Où ? » l’`été`…\n\n```\nlet a = 1;\n```\n\t`seul ` _ 'q' d'";
 
         let actual: String = tokenize(text).iter().map(|token| token.text).collect();
 

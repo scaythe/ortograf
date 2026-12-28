@@ -1,33 +1,32 @@
-//! Measures the correction: simplifies the words of a correct text, corrects
-//! them, and compares the result with the original.
+//! Measures the correction on correct texts. Two measures compare the words with
+//! the original: one corrects the texts after their simplification, the other
+//! corrects them as they are.
 
 use std::collections::HashMap;
 
 use anyhow::Result;
 
 use crate::correction::Corrector;
-use crate::model::normalize_word;
-use crate::simplify::SimplifiedForm;
-use crate::tokens::{Token, TokenKind, tokenize};
+use crate::model::simplify_compound;
+use crate::tokens::{Token, TokenKind, normalize_word, tokenize};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Evaluation {
+    /// Words of the texts. The words that an apostrophe or a hyphen joins count
+    /// as one.
     pub words: usize,
-    /// Words that differ from their simplified form.
-    pub simplified: usize,
-    pub errors: HashMap<WrongReading, usize>,
+    /// Errors left after the correction of the simplified texts.
+    pub errors: WrongReadings,
+    /// Errors added by the correction of the original texts.
+    pub added_errors: WrongReadings,
 }
+
+pub type WrongReadings = HashMap<WrongReading, usize>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WrongReading {
     pub expected: String,
     pub actual: String,
-}
-
-impl Evaluation {
-    pub fn count_errors(&self) -> usize {
-        self.errors.values().sum()
-    }
 }
 
 /// Compares the words without their capitals.
@@ -41,49 +40,73 @@ pub fn evaluate(corrector: &Corrector, texts: &[String]) -> Result<Evaluation> {
 
 impl Evaluation {
     fn add_text(&mut self, corrector: &Corrector, text: &str) -> Result<()> {
-        let original = tokenize(text);
-        let simplified: Vec<String> = original.iter().map(simplify_token).collect();
-        let typed: Vec<Token> = original
-            .iter()
-            .zip(&simplified)
-            .map(|(token, text)| Token {
-                text,
-                kind: token.kind,
-            })
-            .collect();
-        let corrected = corrector.correct(&typed)?;
+        let tokens = tokenize(text);
+        let units = split_units(&tokens);
+        let simplified: Vec<String> = units.iter().map(|unit| simplify_unit(unit)).collect();
+        let originals: Vec<String> = units.iter().map(|unit| join_texts(unit)).collect();
+        let from_simplified = correct(corrector, &units, &simplified)?;
+        let from_originals = correct(corrector, &units, &originals)?;
 
-        for ((token, simplified), corrected) in original.iter().zip(&simplified).zip(&corrected) {
-            if token.kind == TokenKind::Word {
-                self.add_word(token.text, simplified, corrected);
-            }
-        }
+        self.words += units.iter().filter(|unit| is_word(unit)).count();
+        add_errors(&mut self.errors, &units, &from_simplified);
+        add_errors(&mut self.added_errors, &units, &from_originals);
         Ok(())
-    }
-
-    fn add_word(&mut self, original: &str, simplified: &str, corrected: &str) {
-        let expected = normalize_word(original);
-        let actual = normalize_word(corrected);
-        self.words += 1;
-        if expected != simplified {
-            self.simplified += 1;
-        }
-        if expected != actual {
-            *self
-                .errors
-                .entry(WrongReading { expected, actual })
-                .or_default() += 1;
-        }
     }
 }
 
-fn simplify_token(token: &Token) -> String {
-    if token.kind != TokenKind::Word {
-        return token.text.to_owned();
+/// Groups the words that an apostrophe or a hyphen joins. The other tokens are
+/// alone.
+fn split_units<'a>(tokens: &'a [Token<'a>]) -> Vec<&'a [Token<'a>]> {
+    tokens
+        .chunk_by(|token, next| token.is_word_or_hyphen() && next.is_word_or_hyphen())
+        .collect()
+}
+
+fn is_word(unit: &[Token]) -> bool {
+    unit.iter().any(|token| token.kind == TokenKind::Word)
+}
+
+fn join_texts(unit: &[Token]) -> String {
+    unit.iter().map(|token| token.text).collect()
+}
+
+fn simplify_unit(unit: &[Token]) -> String {
+    if !is_word(unit) {
+        return join_texts(unit);
     }
-    SimplifiedForm::of(&normalize_word(token.text))
-        .as_str()
-        .to_owned()
+    simplify_compound(unit).as_str().to_owned()
+}
+
+/// Corrects the typed text of each unit, in the context of the others.
+fn correct(corrector: &Corrector, units: &[&[Token]], typed: &[String]) -> Result<Vec<String>> {
+    let tokens: Vec<Vec<Token>> = units
+        .iter()
+        .zip(typed)
+        .map(|(unit, typed)| {
+            if is_word(unit) {
+                tokenize(typed)
+            } else {
+                unit.to_vec()
+            }
+        })
+        .collect();
+    let mut texts = corrector.correct(&tokens.concat())?.into_iter();
+    let join_next = |unit: &Vec<Token>| texts.by_ref().take(unit.len()).collect();
+    Ok(tokens.iter().map(join_next).collect())
+}
+
+fn add_errors(errors: &mut WrongReadings, units: &[&[Token]], corrected: &[String]) {
+    for (unit, corrected) in units
+        .iter()
+        .zip(corrected)
+        .filter(|(unit, _)| is_word(unit))
+    {
+        let expected = normalize_word(&join_texts(unit));
+        let actual = normalize_word(corrected);
+        if expected != actual {
+            *errors.entry(WrongReading { expected, actual }).or_default() += 1;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -110,8 +133,8 @@ mod tests {
         };
         let expected = Evaluation {
             words: 3,
-            simplified: 2,
-            errors: HashMap::from([(error, 1)]),
+            errors: HashMap::from([(error.clone(), 1)]),
+            added_errors: HashMap::from([(error, 1)]),
         };
         assert_eq!(actual, expected);
     }

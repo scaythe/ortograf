@@ -1,11 +1,11 @@
 # ortograf
 
-Restores the standard spelling of French typed fast, without accents and with
-simplified words:
+Restores the standard spelling of French typed fast, without accents,
+apostrophes, hyphens or capitals, and with simplified words:
 
 ```console
-$ echo "il va a la biblioteqe avec deus filosofes" | ortograf correct
-il va à la bibliothèque avec deux philosophes
+$ echo "aujourdhui il va a la biblioteqe avec deus filosofes" | ortograf correct
+Aujourd'hui il va à la bibliothèque avec deux philosophes
 ```
 
 The correction runs on the computer, without a network connection. It only
@@ -29,6 +29,25 @@ mandatory, so a text can mix the simplified and the standard spelling.
 
 Words of one or two letters only lose their diacritics.
 
+Apostrophes, hyphens and capitals can be left out too: "lhomme" for "l'homme",
+"estce" or "est ce" for "est-ce", "paris" for "Paris".
+
+## Marked words
+
+`_` or a backquote before a word prevents its correction. The program adds the
+closing mark when it is missing:
+
+| Typed                      | Markdown result            |
+| -------------------------- | -------------------------- |
+| `un _commit`               | `Un _commit_`              |
+| ``lance `make``            | `` Lance `make` ``         |
+| `une _pull request_`       | `Une _pull request_`       |
+| `` lance `make install` `` | `` Lance `make install` `` |
+
+Without a closing mark, the opening one only covers the next word. A word marked
+by a single `_` also stays as it is in the rest of the text, where it does not
+need the mark.
+
 ## Usage
 
 Install the tools of `mise.toml` with `mise install`. Then `mise run install`
@@ -37,11 +56,15 @@ compiles the `ortograf` command, and installs it with cargo.
 - `ortograf build` downloads the public data and builds the model. The other
   commands need it
 - `ortograf correct [FILE]` corrects a file, or the standard input, and writes
-  the result to the standard output. `--changes` also lists the changed words on
-  the standard error
-- `ortograf evaluate FILE...` measures the correction on correct texts: it
-  simplifies their words, corrects them, and lists the words that differ from
-  the original
+  the result to the standard output
+  - `--format` chooses the format of the result: `markdown`, the default,
+    `html`, or `text`, which removes the marks of the marked words and leaves
+    any other Markdown as it is
+  - `--changes` also lists the changed words on the standard error, then the
+    doubtful ones after a `?`, with their other readings and their context
+- `ortograf evaluate FILE...` measures the correction on correct texts. It
+  corrects them once with simplified words and once as they are, and lists the
+  words that differ from the original
 
 The model is `ortograf/model.sqlite` in the data directory of the user,
 `~/.local/share` by default on Linux.
@@ -54,26 +77,33 @@ file is optional, and `config.example.toml` is an example of it.
 
 ## Correction
 
-1. The text is split into words. Code between backquotes, addresses, paths,
-   identifiers and acronyms stay as they are
+1. The text is split into words. Marked words, addresses, paths, identifiers and
+   acronyms stay as they are
 2. An abbreviation of the settings is replaced by its full text, and a word of
    the settings gets the spelling that it has there
 3. A known word typed with letters that its simplified spelling lacks, such as
    "où" or "salle", stays as it is. So does a known word with a capital inside a
    sentence, which can be a name
-4. For each other word, the model lists the words with the same simplified
-   spelling. The correction then keeps the most probable sequence of words in
-   each sentence. The probability of a word depends on the two words before it
+4. For each other word, the model lists the readings with the same simplified
+   spelling. A reading is a word, several words joined by a hyphen, or a word
+   after an elided one such as "l'". The correction then keeps the most probable
+   sequence of words in each sentence. The probability of a word depends on the
+   two words before it
+5. A typed word that exists, such as "passe", is replaced only by a much more
+   probable one
+6. The first word of each sentence and of each paragraph gets a capital. After a
+   line that ends with a comma or a colon, such as the greeting of a letter, the
+   first word stays as it is. So does the first word of a list item or of a
+   title
 
 ## Limits
 
 - Typing errors are not corrected
-- A missing apostrophe is not restored: "qelle" gives "quelle", never "qu'elle"
-- A correct word can be replaced when it is also the simplified spelling of
-  another one, such as "passe" and "passé". "ou" at the start of a sentence
-  often becomes "où", because the sentences of Tatoeba hold many questions
-- An English or technical word can be replaced by a French one, such as "path"
-  by "pat". To prevent this, add the word to the settings
+- When two words share a simplified spelling, such as "passe" and "passé", the
+  correction can choose the wrong one
+- A name that is also a common word, such as "Pierre", does not get its capital
+- An English or technical word can be replaced by a French one, such as "git" by
+  "gît". To prevent this, mark the word or add it to the settings
 
 ## Development
 

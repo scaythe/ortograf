@@ -1,35 +1,44 @@
-//! Restores the standard spelling of a text: finds the possible readings of
-//! each word, then the most probable sequence of readings.
+//! Restores the standard spelling of a text: keeps the most probable sequence of
+//! readings of each sentence.
 
 use std::collections::BTreeMap;
+use std::slice;
 
 use anyhow::Result;
 
-use crate::model::{LanguageModel, ModelEntry, PrecedingEntries, normalize_word};
+use crate::model::{LanguageModel, ModelEntry, PrecedingEntries};
+use crate::readings::{Reading, ReadingFinder};
 use crate::settings::Settings;
-use crate::simplify::SimplifiedForm;
-use crate::tokens::{Token, TokenKind, tokenize};
+use crate::tokens::Token;
 
-/// Number of sequences of readings kept after each word of a sentence.
+/// Number of sequences of readings kept after each token of a sentence.
 const KEPT_SEQUENCES: usize = 40;
+/// A typed word that is correct in itself is replaced only by a reading at
+/// least this many times more probable.
+const MIN_REPLACEMENT_RATIO: f64 = 30.0;
+/// A reading is doubtful when another one is less than this many times less
+/// probable.
+const MAX_DOUBT_RATIO: f64 = 30.0;
 
 pub struct Corrector<'a> {
     model: &'a LanguageModel,
     settings: &'a Settings,
 }
 
-/// A possible text for a token.
-struct Reading {
-    text: String,
-    /// The entries of the model for this text. `None` is an unknown word.
-    entries: Vec<Option<ModelEntry>>,
+/// A corrected token that has other readings, almost as probable.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Doubt {
+    /// The position of the token in the text.
+    pub index: usize,
+    pub alternatives: Vec<String>,
 }
 
-/// The readings chosen since the start of a sentence, and their score.
+/// The readings chosen since the start of a sentence, by their position among
+/// the readings of each token, and their score.
 #[derive(Clone)]
 struct Sequence {
     score: f64,
-    texts: Vec<String>,
+    choices: Vec<usize>,
 }
 
 impl<'a> Corrector<'a> {
@@ -39,28 +48,89 @@ impl<'a> Corrector<'a> {
 
     /// Returns the corrected text of each token, in order.
     pub fn correct(&self, tokens: &[Token]) -> Result<Vec<String>> {
+        let finder = ReadingFinder::new(self.model, self.settings, tokens);
         let mut texts = Vec::with_capacity(tokens.len());
         for sentence in tokens.split_inclusive(Token::ends_sentence) {
-            texts.extend(self.correct_sentence(sentence)?);
+            let readings = finder.find_readings(sentence)?;
+            let best = self.find_best_sequence(&borrow_all(&readings))?;
+            let chosen = readings.iter().zip(best.choices);
+            texts.extend(chosen.map(|(readings, choice)| readings[choice].text.clone()));
         }
         Ok(texts)
     }
 
-    fn correct_sentence(&self, sentence: &[Token]) -> Result<Vec<String>> {
-        let first_word = sentence
+    /// Finds the tokens whose reading is uncertain.
+    pub fn find_doubts(&self, tokens: &[Token]) -> Result<Vec<Doubt>> {
+        let finder = ReadingFinder::new(self.model, self.settings, tokens);
+        let mut doubts = Vec::new();
+        let mut sentence_start = 0;
+        for sentence in tokens.split_inclusive(Token::ends_sentence) {
+            let readings = finder.find_readings(sentence)?;
+            let sentence_doubts = self.find_sentence_doubts(&readings)?.into_iter();
+            doubts.extend(sentence_doubts.map(|(index, alternatives)| Doubt {
+                index: sentence_start + index,
+                alternatives,
+            }));
+            sentence_start += sentence.len();
+        }
+        Ok(doubts)
+    }
+
+    /// Returns the doubtful tokens by their position in the sentence, with the
+    /// alternatives of each.
+    fn find_sentence_doubts(&self, readings: &[Vec<Reading>]) -> Result<Vec<(usize, Vec<String>)>> {
+        let best = self.find_best_sequence(&borrow_all(readings))?;
+        let mut doubts = Vec::new();
+        for index in 0..readings.len() {
+            doubts.push((index, self.find_alternatives(readings, &best, index)?));
+        }
+        doubts.retain(|(_, alternatives)| !alternatives.is_empty());
+        Ok(doubts)
+    }
+
+    /// Returns the other texts of a token that are almost as probable as the one
+    /// of the best sequence.
+    fn find_alternatives(
+        &self,
+        readings: &[Vec<Reading>],
+        best: &Sequence,
+        index: usize,
+    ) -> Result<Vec<String>> {
+        let chosen = &readings[index][best.choices[index]].text;
+        let mut alternatives = Vec::new();
+        for reading in readings[index]
             .iter()
-            .position(|token| token.kind == TokenKind::Word);
+            .filter(|reading| reading.text != *chosen)
+        {
+            if best.score - self.score_with(readings, index, reading)? < MAX_DOUBT_RATIO.ln() {
+                alternatives.push(reading.text.clone());
+            }
+        }
+        Ok(alternatives)
+    }
+
+    /// Returns the score of the best sequence that holds this reading.
+    fn score_with(
+        &self,
+        readings: &[Vec<Reading>],
+        index: usize,
+        reading: &Reading,
+    ) -> Result<f64> {
+        let mut imposed = borrow_all(readings);
+        imposed[index] = slice::from_ref(reading);
+        Ok(self.find_best_sequence(&imposed)?.score)
+    }
+
+    fn find_best_sequence(&self, readings: &[&[Reading]]) -> Result<Sequence> {
         let start = Sequence {
             score: 0.0,
-            texts: Vec::new(),
+            choices: Vec::new(),
         };
         let mut sequences = BTreeMap::from([(self.model.find_start_entries()?, start)]);
-        for (index, token) in sentence.iter().enumerate() {
-            let starts_sentence = Some(index) == first_word;
-            sequences =
-                self.extend_sequences(&sequences, &self.find_readings(token, starts_sentence)?)?;
+        for token_readings in readings {
+            sequences = self.extend_sequences(&sequences, token_readings)?;
         }
-        self.choose_sequence(sequences)
+        self.end_sequences(sequences)
     }
 
     fn extend_sequences(
@@ -70,29 +140,29 @@ impl<'a> Corrector<'a> {
     ) -> Result<BTreeMap<PrecedingEntries, Sequence>> {
         let mut extended = BTreeMap::new();
         for (last, sequence) in sequences {
-            for reading in readings {
-                let (new_last, new) = self.extend_sequence(*last, sequence, reading)?;
-                keep_best(&mut extended, new_last, new);
+            for (choice, reading) in readings.iter().enumerate() {
+                let (last, score) = self.score_reading(*last, reading)?;
+                let choices = sequence.choices.iter().copied().chain([choice]).collect();
+                let score = sequence.score + score;
+                keep_best(&mut extended, last, Sequence { score, choices });
             }
         }
         Ok(drop_worst(extended))
     }
 
-    /// Adds a reading to a sequence, and returns its new last entries with it.
-    fn extend_sequence(
+    /// Returns the score of a reading, and the last two entries after it.
+    fn score_reading(
         &self,
         last: PrecedingEntries,
-        sequence: &Sequence,
         reading: &Reading,
-    ) -> Result<(PrecedingEntries, Sequence)> {
+    ) -> Result<(PrecedingEntries, f64)> {
         let (last, score) = self.score_entries(last, &reading.entries)?;
-        let mut texts = sequence.texts.clone();
-        texts.push(reading.text.clone());
-        let score = sequence.score + score;
-        Ok((last, Sequence { score, texts }))
+        if reading.is_typed {
+            return Ok((last, score + MIN_REPLACEMENT_RATIO.ln()));
+        }
+        Ok((last, score))
     }
 
-    /// Returns the score of the entries, and the last two entries after them.
     fn score_entries(
         &self,
         mut last: PrecedingEntries,
@@ -106,10 +176,8 @@ impl<'a> Corrector<'a> {
         Ok((last, score))
     }
 
-    fn choose_sequence(
-        &self,
-        sequences: BTreeMap<PrecedingEntries, Sequence>,
-    ) -> Result<Vec<String>> {
+    /// Adds the end of the sentence to the sequences, and returns the best one.
+    fn end_sequences(&self, sequences: BTreeMap<PrecedingEntries, Sequence>) -> Result<Sequence> {
         let end = [Some(self.model.find_sentence_end()?)];
         let mut best: Option<Sequence> = None;
         for (last, mut sequence) in sequences {
@@ -118,94 +186,12 @@ impl<'a> Corrector<'a> {
                 best = Some(sequence);
             }
         }
-        Ok(best.expect("each token has a reading").texts)
-    }
-
-    fn find_readings(&self, token: &Token, starts_sentence: bool) -> Result<Vec<Reading>> {
-        match token.kind {
-            TokenKind::Space => Ok(vec![Reading {
-                text: token.text.to_owned(),
-                entries: vec![],
-            }]),
-            TokenKind::Verbatim => {
-                let entries = vec![Some(self.model.find_verbatim()?)];
-                Ok(vec![Reading {
-                    text: token.text.to_owned(),
-                    entries,
-                }])
-            }
-            TokenKind::Mark => Ok(vec![self.keep(token.text)?]),
-            TokenKind::Word => self.find_word_readings(token.text, starts_sentence),
-        }
-    }
-
-    fn find_word_readings(&self, typed: &str, starts_sentence: bool) -> Result<Vec<Reading>> {
-        if let Some(expansion) = self.settings.expand(typed) {
-            return Ok(vec![self.keep(&copy_style(typed, expansion))?]);
-        }
-        if let Some(word) = self.settings.find_word(typed) {
-            return Ok(vec![self.keep(&copy_style(typed, word))?]);
-        }
-
-        let normalized = normalize_word(typed);
-        let form = SimplifiedForm::of(typed);
-        let known = self.model.find_entry(&normalized)?;
-        if known.is_none() && typed.chars().count() == 1 {
-            return Ok(vec![self.keep(typed)?]);
-        }
-        if known.is_some() && (form.as_str() != normalized || is_name(typed, starts_sentence)) {
-            return Ok(vec![self.keep(typed)?]);
-        }
-        if known.is_none()
-            && let Some(word) = self.settings.find_word_by_form(&form)
-        {
-            return Ok(vec![self.keep(&copy_style(typed, word))?]);
-        }
-
-        let mut readings = Vec::new();
-        for entry in self.model.find_readings(&form)? {
-            readings.push(Reading {
-                text: copy_style(typed, &entry.text),
-                entries: vec![Some(entry)],
-            });
-        }
-        if known.is_none() {
-            readings.push(self.keep(typed)?);
-        }
-        Ok(readings)
-    }
-
-    fn keep(&self, text: &str) -> Result<Reading> {
-        let entries = tokenize(text)
-            .iter()
-            .filter(|token| token.kind != TokenKind::Space)
-            .map(|token| self.model.find_entry(&normalize_word(token.text)))
-            .collect::<Result<_>>()?;
-        Ok(Reading {
-            text: text.to_owned(),
-            entries,
-        })
+        Ok(best.expect("each token has a reading"))
     }
 }
 
-fn is_name(typed: &str, starts_sentence: bool) -> bool {
-    typed.starts_with(char::is_uppercase) && !starts_sentence
-}
-
-/// Gives to a word the initial capital and the apostrophe of the typed one.
-fn copy_style(typed: &str, word: &str) -> String {
-    let word = if typed.contains('’') {
-        word.replace('\'', "’")
-    } else {
-        word.to_owned()
-    };
-    if !typed.starts_with(char::is_uppercase) {
-        return word;
-    }
-    let mut letters = word.chars();
-    letters.next().map_or_else(String::new, |initial| {
-        initial.to_uppercase().chain(letters).collect()
-    })
+fn borrow_all(readings: &[Vec<Reading>]) -> Vec<&[Reading]> {
+    readings.iter().map(Vec::as_slice).collect()
 }
 
 fn keep_best(
@@ -234,6 +220,7 @@ mod tests {
 
     use super::*;
     use crate::model::build_model;
+    use crate::tokens::{TokenKind, normalize_word, tokenize};
 
     const SENTENCES: [&str; 6] = [
         "Il va à la mer.",

@@ -1,6 +1,9 @@
+mod capitals;
 mod correction;
 mod evaluation;
 mod model;
+mod output;
+mod readings;
 mod settings;
 mod simplify;
 mod sources;
@@ -16,13 +19,17 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use rusqlite::Connection;
 
-use correction::Corrector;
-use evaluation::Evaluation;
+use capitals::capitalize_sentences;
+use correction::{Corrector, Doubt};
+use evaluation::WrongReadings;
 use model::{LanguageModel, build_model};
+use output::{Format, write_text};
 use settings::Settings;
 use tokens::{Token, tokenize};
 
 const SHOWN_ERRORS: usize = 20;
+/// Number of tokens shown on each side of a doubtful one.
+const SHOWN_CONTEXT: usize = 6;
 
 /// Restores the standard spelling of French typed in a simplified spelling.
 #[derive(Parser)]
@@ -40,11 +47,14 @@ enum Command {
     Correct {
         /// Text to correct, the standard input by default.
         file: Option<PathBuf>,
-        /// Lists the changed words on the standard error.
+        /// Format of the result.
+        #[arg(long, value_enum, default_value_t = Format::Markdown)]
+        format: Format,
+        /// Lists the changed words and the doubtful ones on the standard error.
         #[arg(long)]
         changes: bool,
     },
-    /// Simplifies correct texts, corrects them, and counts the wrong words.
+    /// Corrects correct texts, simplified or not, and counts the wrong words.
     Evaluate {
         #[arg(required = true)]
         files: Vec<PathBuf>,
@@ -54,7 +64,11 @@ enum Command {
 fn main() -> Result<()> {
     match Arguments::parse().command {
         Command::Build => build(),
-        Command::Correct { file, changes } => correct(file.as_deref(), changes),
+        Command::Correct {
+            file,
+            format,
+            changes,
+        } => correct(file.as_deref(), format, changes),
         Command::Evaluate { files } => evaluate(&files),
     }
 }
@@ -83,7 +97,7 @@ fn build() -> Result<()> {
     Ok(())
 }
 
-fn correct(file: Option<&Path>, lists_changes: bool) -> Result<()> {
+fn correct(file: Option<&Path>, format: Format, lists_changes: bool) -> Result<()> {
     let text = match file {
         Some(path) => read_text(path)?,
         None => io::read_to_string(io::stdin())?,
@@ -92,15 +106,17 @@ fn correct(file: Option<&Path>, lists_changes: bool) -> Result<()> {
     let settings = Settings::read(&find_settings_path()?)?;
     let tokens = tokenize(&text);
 
-    let corrected = Corrector::new(&model, &settings).correct(&tokens)?;
+    let corrector = Corrector::new(&model, &settings);
+    let corrected = capitalize_sentences(&tokens, &corrector.correct(&tokens)?);
 
     let mut output = io::stdout();
-    output.write_all(corrected.concat().as_bytes())?;
+    output.write_all(write_text(&tokens, &corrected, format).as_bytes())?;
     // The output keeps a last line without line break until then, and the changes
     // would come before it.
     output.flush()?;
     if lists_changes {
         print_changes(&tokens, &corrected);
+        print_doubts(&corrected, &corrector.find_doubts(&tokens)?);
     }
     Ok(())
 }
@@ -109,11 +125,44 @@ fn print_changes(tokens: &[Token], corrected: &[String]) {
     // Separates the changes from the corrected text, whose last line may lack its
     // line break.
     eprintln!();
-    for (token, corrected) in tokens.iter().zip(corrected) {
-        if token.text != corrected {
-            eprintln!("{} → {corrected}", token.text);
+    let texts: Vec<_> = tokens
+        .iter()
+        .zip(corrected)
+        .map(|(token, corrected)| (token.text, corrected.as_str()))
+        .collect();
+    // A space that becomes a hyphen joins two words, so it does not separate them.
+    let is_kept_space =
+        |(typed, corrected): &(&str, &str)| typed == corrected && typed.trim().is_empty();
+    for words in texts.split(is_kept_space) {
+        let (typed, corrected): (String, String) = words.iter().copied().unzip();
+        if typed != corrected {
+            eprintln!("{typed} → {corrected}");
         }
     }
+}
+
+fn print_doubts(corrected: &[String], doubts: &[Doubt]) {
+    for doubt in doubts {
+        print_doubt(corrected, doubt);
+    }
+}
+
+fn print_doubt(
+    corrected: &[String],
+    Doubt {
+        index,
+        alternatives,
+    }: &Doubt,
+) {
+    let before = corrected[index.saturating_sub(SHOWN_CONTEXT)..*index].concat();
+    let after = corrected[index + 1..corrected.len().min(index + 1 + SHOWN_CONTEXT)].concat();
+    let context = format!("{before}[{}]{after}", corrected[*index]).replace('\n', " ");
+    // The quotes show a space, which can be the alternative of a hyphen.
+    let alternatives: Vec<_> = alternatives
+        .iter()
+        .map(|text| format!("\"{text}\""))
+        .collect();
+    eprintln!("? {} : {}", alternatives.join(", "), context.trim());
 }
 
 fn evaluate(files: &[PathBuf]) -> Result<()> {
@@ -124,24 +173,21 @@ fn evaluate(files: &[PathBuf]) -> Result<()> {
     let model = LanguageModel::open(&find_model_path()?)?;
     let settings = Settings::read(&find_settings_path()?)?;
 
-    print_evaluation(&evaluation::evaluate(
-        &Corrector::new(&model, &settings),
-        &texts,
-    )?);
+    let evaluation = evaluation::evaluate(&Corrector::new(&model, &settings), &texts)?;
+
+    println!("{} words", evaluation.words);
+    println!("Wrong after the correction of the simplified texts:");
+    print_errors(&evaluation.errors, evaluation.words);
+    println!("Wrong after the correction of the original texts:");
+    print_errors(&evaluation.added_errors, evaluation.words);
     Ok(())
 }
 
-fn print_evaluation(evaluation: &Evaluation) {
-    let errors = evaluation.count_errors();
-    println!(
-        "{} words, {} of them simplified",
-        evaluation.words, evaluation.simplified
-    );
-    if evaluation.words > 0 {
-        let share = 100.0 * errors as f64 / evaluation.words as f64;
-        println!("{errors} wrong after correction ({share:.2} %)");
-    }
-    let mut sorted: Vec<_> = evaluation.errors.iter().collect();
+fn print_errors(errors: &WrongReadings, words: usize) {
+    let count: usize = errors.values().sum();
+    let share = 100.0 * count as f64 / words.max(1) as f64;
+    println!("{count:5}  {share:.2} %");
+    let mut sorted: Vec<_> = errors.iter().collect();
     sorted.sort_by_key(|(reading, count)| (Reverse(**count), *reading));
     for (reading, count) in sorted.into_iter().take(SHOWN_ERRORS) {
         println!("{count:5}  {} → {}", reading.expected, reading.actual);
