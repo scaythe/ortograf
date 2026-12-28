@@ -6,7 +6,7 @@ words = ["git", "commit", "commits", "path", "GitHub"]
 # decides between them.
 [abbreviations]
 bcp = "beaucoup"
-dl = ["téléchargement", "téléchargements"]
+dl = ["téléchargement", "téléchargements", "télécharger"]
 ds = "dans"
 pcq = "parce que"
 qd = "quand"
