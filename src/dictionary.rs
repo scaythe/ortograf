@@ -3,6 +3,7 @@
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::pronunciation::Pronunciation;
 use crate::simplify::SimplifiedForm;
 
 /// The texts of the words are in lowercase, with straight apostrophes.
@@ -33,7 +34,10 @@ impl<'a> Dictionary<'a> {
 
     /// Returns the words that have this simplified form.
     pub fn find_words(&self, form: &SimplifiedForm) -> Result<Vec<String>> {
-        self.find_texts("SELECT text FROM entries WHERE form = ? ORDER BY id", form)
+        self.find_texts(
+            "SELECT text FROM entries WHERE form = ? ORDER BY id",
+            form.as_str(),
+        )
     }
 
     /// Returns the compounds, such as "peut-être", whose words written together
@@ -41,13 +45,20 @@ impl<'a> Dictionary<'a> {
     pub fn find_compounds(&self, form: &SimplifiedForm) -> Result<Vec<String>> {
         self.find_texts(
             "SELECT text FROM compounds WHERE form = ? ORDER BY text",
-            form,
+            form.as_str(),
         )
     }
 
-    fn find_texts(&self, query: &str, form: &SimplifiedForm) -> Result<Vec<String>> {
+    pub fn find_by_pronunciation(&self, pronunciation: &Pronunciation) -> Result<Vec<String>> {
+        self.find_texts(
+            "SELECT text FROM pronunciations WHERE pronunciation = ? ORDER BY text",
+            pronunciation.as_str(),
+        )
+    }
+
+    fn find_texts(&self, query: &str, key: &str) -> Result<Vec<String>> {
         let mut query = self.connection.prepare_cached(query)?;
-        let texts = query.query_map([form.as_str()], |row| row.get("text"))?;
+        let texts = query.query_map([key], |row| row.get("text"))?;
         Ok(texts.collect::<Result<_, _>>()?)
     }
 }

@@ -61,7 +61,7 @@ fn find_reading_entries(reading: &Reading, statistics: &Statistics) -> Result<Re
     let find = |part: &Part| find_part_entry(part, statistics);
     Ok(ReadingEntries {
         entries: reading.parts.iter().map(find).collect::<Result<_>>()?,
-        is_typed: reading.is_typed,
+        origin: reading.origin,
     })
 }
 

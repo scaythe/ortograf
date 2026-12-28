@@ -11,7 +11,7 @@ use ortograf::readings::find_readings;
 use ortograf::settings::Settings;
 use ortograf::tokens::Token;
 
-use crate::files::{open_model, read_input, read_settings, read_text};
+use crate::files::{open_model, read_input, read_settings, read_text, write_output};
 
 const SHOWN_ERRORS: usize = 20;
 
@@ -20,8 +20,9 @@ pub fn evaluate(files: &[PathBuf]) -> Result<()> {
     let model = open_model()?;
     let settings = read_settings()?;
     let correct = |tokens: &[Token]| correct_tokens(tokens, &model, &settings);
-    print_evaluation(&evaluation::evaluate(&texts, correct)?);
-    Ok(())
+    write_output(&describe_evaluation(&evaluation::evaluate(
+        &texts, correct,
+    )?))
 }
 
 /// Reads the files, or the standard input without any.
@@ -33,26 +34,30 @@ fn read_texts(files: &[PathBuf]) -> Result<Vec<String>> {
 }
 
 fn correct_tokens(tokens: &[Token], model: &Model, settings: &Settings) -> Result<Vec<String>> {
-    let readings = find_readings(tokens, &model.dictionary(), settings)?;
+    let readings = find_readings(tokens, &model.dictionary(), &model.pronouncer(), settings)?;
     let corrected = choose_readings(&readings, &model.statistics())?;
     Ok(corrected.into_iter().map(|token| token.text).collect())
 }
 
-fn print_evaluation(evaluation: &Evaluation) {
-    println!("{} words", evaluation.words);
-    println!("Wrong after the correction of the simplified texts:");
-    print_errors(&evaluation.errors, evaluation.words);
-    println!("Wrong after the correction of the original texts:");
-    print_errors(&evaluation.added_errors, evaluation.words);
+fn describe_evaluation(evaluation: &Evaluation) -> String {
+    format!(
+        "{} words\nWrong after the correction of the simplified texts:\n{}\
+         Wrong after the correction of the original texts:\n{}",
+        evaluation.words,
+        describe_errors(&evaluation.errors, evaluation.words),
+        describe_errors(&evaluation.added_errors, evaluation.words),
+    )
 }
 
-fn print_errors(errors: &WrongReadings, words: usize) {
+fn describe_errors(errors: &WrongReadings, words: usize) -> String {
     let count: usize = errors.values().sum();
     let share = 100.0 * count as f64 / words.max(1) as f64;
-    println!("{count:5}  {share:.2} %");
     let mut sorted: Vec<_> = errors.iter().collect();
     sorted.sort_by_key(|(reading, count)| (Reverse(**count), *reading));
-    for (reading, count) in sorted.into_iter().take(SHOWN_ERRORS) {
-        println!("{count:5}  {} → {}", reading.expected, reading.actual);
-    }
+    let shown: String = sorted
+        .into_iter()
+        .take(SHOWN_ERRORS)
+        .map(|(reading, count)| format!("{count:5}  {} → {}\n", reading.expected, reading.actual))
+        .collect();
+    format!("{count:5}  {share:.2} %\n{shown}")
 }

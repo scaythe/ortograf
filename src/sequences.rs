@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Result;
 
+use crate::readings::Origin;
 use crate::statistics::{Entry, PrecedingEntries, Statistics};
 
 /// Number of sequences of readings kept after each token of a sentence.
@@ -11,13 +12,16 @@ const KEPT_SEQUENCES: usize = 40;
 /// A typed word that is correct in itself is replaced only by a reading at
 /// least this many times more probable.
 const MIN_REPLACEMENT_RATIO: f64 = 30.0;
+/// A word that only sounds like the typed one is made this many times less
+/// probable, on top of the probability of its pronunciation. Without this, it
+/// would replace too many foreign words.
+const PRONUNCIATION_HANDICAP: f64 = 10.0;
 
 /// What the statistics know of a reading.
 pub struct ReadingEntries {
     /// The entries of the parts of the reading. `None` is an unknown word.
     pub entries: Vec<Option<Entry>>,
-    /// Tells whether the reading is the typed word, correct in itself.
-    pub is_typed: bool,
+    pub origin: Origin,
 }
 
 /// The readings chosen since the start of a sentence.
@@ -75,10 +79,7 @@ impl<'a> SequenceFinder<'a> {
         reading: &ReadingEntries,
     ) -> Result<(PrecedingEntries, f64)> {
         let (last, score) = self.score_entries(last, &reading.entries)?;
-        if reading.is_typed {
-            return Ok((last, score + MIN_REPLACEMENT_RATIO.ln()));
-        }
-        Ok((last, score))
+        Ok((last, score + weigh_origin(reading.origin)))
     }
 
     fn score_entries(
@@ -105,6 +106,15 @@ impl<'a> SequenceFinder<'a> {
             }
         }
         Ok(best.expect("each token has a reading"))
+    }
+}
+
+/// Returns what the origin of a reading adds to its score.
+fn weigh_origin(origin: Origin) -> f64 {
+    match origin {
+        Origin::Typed => MIN_REPLACEMENT_RATIO.ln(),
+        Origin::Kept | Origin::Spelling => 0.0,
+        Origin::Pronunciation { probability } => (probability / PRONUNCIATION_HANDICAP).ln(),
     }
 }
 

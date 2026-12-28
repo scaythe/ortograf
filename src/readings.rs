@@ -1,14 +1,17 @@
 //! Lists the possible readings of each token of a text. The result only depends
-//! on the text, on the dictionary and on the settings.
+//! on the text, on the model and on the settings.
 
 use std::collections::HashSet;
 
 use anyhow::Result;
 
 use crate::dictionary::Dictionary;
+use crate::pronouncer::Pronouncer;
+use crate::pronunciation::{SimilarText, find_by_pronunciation};
 use crate::settings::Settings;
-use crate::simplify::{SimplifiedForm, VOWELS};
-use crate::tokens::{ELIDED_WORDS, HYPHEN, Token, TokenKind, tokenize};
+use crate::simplify::SimplifiedForm;
+use crate::spelling::find_by_spelling;
+use crate::tokens::{HYPHEN, Token, TokenKind, tokenize};
 use crate::words::{capitalize, copy_style, normalize_word};
 
 const SINGLE_SPACE: &str = " ";
@@ -21,13 +24,26 @@ pub struct TokenReadings<'a> {
 }
 
 /// A possible text for a token.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
     pub text: String,
     pub parts: Vec<Part>,
-    /// Tells whether this text is the typed one, apart from capitals, and is
-    /// correct in itself.
-    pub is_typed: bool,
+    pub origin: Origin,
+}
+
+/// Where a reading comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Origin {
+    /// The typed text, apart from capitals. It is correct in itself.
+    Typed,
+    /// The typed text, which is unknown or not to be corrected, or a text of the
+    /// settings.
+    Kept,
+    /// A text with the simplified spelling of the typed one.
+    Spelling,
+    /// A text that sounds like the typed one, with the probability that the typed
+    /// one is pronounced so.
+    Pronunciation { probability: f64 },
 }
 
 /// A part of a reading. "l'homme" has two of them. A space has none.
@@ -42,10 +58,12 @@ pub enum Part {
 pub fn find_readings<'a>(
     tokens: &[Token<'a>],
     dictionary: &Dictionary,
+    pronouncer: &Pronouncer,
     settings: &Settings,
 ) -> Result<Vec<TokenReadings<'a>>> {
     let finder = ReadingFinder {
         dictionary,
+        pronouncer,
         settings,
         foreign_words: find_foreign_words(tokens),
     };
@@ -68,6 +86,7 @@ fn find_foreign_words(tokens: &[Token]) -> HashSet<String> {
 
 struct ReadingFinder<'a> {
     dictionary: &'a Dictionary<'a>,
+    pronouncer: &'a Pronouncer<'a>,
     settings: &'a Settings,
     foreign_words: HashSet<String>,
 }
@@ -124,9 +143,14 @@ impl ReadingFinder<'_> {
             return self.read_unknown_word(typed);
         }
         if is_certain(typed, starts_sentence) {
-            return Ok(vec![self.write_reading(typed, &normalize_word(typed))?]);
+            return Ok(vec![self.write_reading(
+                typed,
+                &normalize_word(typed),
+                Origin::Typed,
+            )?]);
         }
-        self.read_form(typed, &SimplifiedForm::of(typed))
+        let texts = find_by_spelling(typed, self.dictionary)?;
+        self.read_texts(typed, &texts)
     }
 
     /// Returns the reading that the marked words of the text or the settings
@@ -150,51 +174,47 @@ impl ReadingFinder<'_> {
         if let Some(word) = self.settings.find_word_by_form(&form) {
             return Ok(vec![keep(&copy_style(typed, word))]);
         }
-        let mut readings = self.read_form(typed, &form)?;
+        let mut readings = self.read_similar_words(typed)?;
         readings.push(keep(typed));
         Ok(readings)
     }
 
-    /// Returns the words and the compounds that this form can stand for, alone
-    /// or after an elided word.
-    fn read_form(&self, typed: &str, form: &SimplifiedForm) -> Result<Vec<Reading>> {
-        let mut texts = self.find_texts(form)?;
-        for elided in ELIDED_WORDS {
-            texts.extend(self.find_elided_texts(form, elided)?);
+    /// Returns the readings of an unknown word. Many words can sound like it, so
+    /// its spelling comes first.
+    fn read_similar_words(&self, typed: &str) -> Result<Vec<Reading>> {
+        let texts = find_by_spelling(typed, self.dictionary)?;
+        if texts.is_empty() {
+            return self.read_by_pronunciation(typed);
         }
-        texts
-            .iter()
-            .map(|text| self.write_reading(typed, text))
-            .collect()
+        self.read_texts(typed, &texts)
     }
 
-    /// Returns the texts that start with this elided word.
-    fn find_elided_texts(&self, form: &SimplifiedForm, elided: &str) -> Result<Vec<String>> {
-        let Some(rest) = form.strip_elided(elided) else {
-            return Ok(vec![]);
+    /// Reads the typed word as each of the texts that have its simplified
+    /// spelling.
+    fn read_texts(&self, typed: &str, texts: &[String]) -> Result<Vec<Reading>> {
+        let read = |text: &String| self.write_reading(typed, text, Origin::Spelling);
+        texts.iter().map(read).collect()
+    }
+
+    fn read_by_pronunciation(&self, typed: &str) -> Result<Vec<Reading>> {
+        let read = |similar: &SimilarText| {
+            let probability = similar.probability;
+            self.write_reading(typed, &similar.text, Origin::Pronunciation { probability })
         };
-        let texts = self.find_texts(&rest)?.into_iter();
-        Ok(texts
-            .filter(|text| allows_elision(text))
-            .map(|text| format!("{elided}'{text}"))
-            .collect())
-    }
-
-    fn find_texts(&self, form: &SimplifiedForm) -> Result<Vec<String>> {
-        let mut texts = self.dictionary.find_words(form)?;
-        texts.extend(self.dictionary.find_compounds(form)?);
-        Ok(texts)
+        let texts = find_by_pronunciation(typed, self.dictionary, self.pronouncer)?;
+        texts.iter().map(read).collect()
     }
 
     /// Writes a text of the dictionary with the capitals of its names, and in the
     /// style of the typed word.
-    fn write_reading(&self, typed: &str, text: &str) -> Result<Reading> {
+    fn write_reading(&self, typed: &str, text: &str, origin: Origin) -> Result<Reading> {
         let words: String = tokenize(text)
             .iter()
             .map(|token| self.write_word(token.text))
             .collect::<Result<_>>()?;
+        let is_typed = text == normalize_word(typed);
         Ok(Reading {
-            is_typed: text == normalize_word(typed),
+            origin: if is_typed { Origin::Typed } else { origin },
             ..keep(&copy_style(typed, &words))
         })
     }
@@ -214,13 +234,6 @@ fn is_certain(typed: &str, starts_sentence: bool) -> bool {
     has_more_letters || (typed.starts_with(char::is_uppercase) && !starts_sentence)
 }
 
-/// Tells whether the word before this one can be elided. An h prevents it in
-/// some words, which the dictionary does not tell.
-fn allows_elision(word: &str) -> bool {
-    let form = SimplifiedForm::of(word);
-    word.starts_with('h') || form.as_str().starts_with(|letter| VOWELS.contains(letter))
-}
-
 /// Reads a text as it is.
 fn keep(text: &str) -> Reading {
     let parts = tokenize(text)
@@ -231,7 +244,7 @@ fn keep(text: &str) -> Reading {
     Reading {
         text: text.to_owned(),
         parts,
-        is_typed: false,
+        origin: Origin::Kept,
     }
 }
 
@@ -239,7 +252,7 @@ fn keep_verbatim(text: &str) -> Reading {
     Reading {
         text: text.to_owned(),
         parts: vec![Part::Verbatim],
-        is_typed: false,
+        origin: Origin::Kept,
     }
 }
 
@@ -247,7 +260,7 @@ fn keep_space(text: &str) -> Reading {
     Reading {
         text: text.to_owned(),
         parts: vec![],
-        is_typed: true,
+        origin: Origin::Typed,
     }
 }
 
@@ -272,8 +285,13 @@ mod tests {
         ];
 
         for (typed, expected) in cases {
-            let actual =
-                find_readings(&tokenize(typed), &model.dictionary(), &Settings::default()).unwrap();
+            let actual = find_readings(
+                &tokenize(typed),
+                &model.dictionary(),
+                &model.pronouncer(),
+                &Settings::default(),
+            )
+            .unwrap();
 
             let [token] = &actual[..] else {
                 panic!("several tokens in {typed}");

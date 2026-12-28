@@ -8,9 +8,8 @@ $ echo "aujourdhui il va a la biblioteqe avec deus filosofes" | ortograf correct
 Aujourd'hui il va à la bibliothèque avec deux philosophes
 ```
 
-The correction runs on the computer, without a network connection. It only
-chooses between the words that share a simplified spelling, so it can choose the
-wrong word, but it does not rephrase a text.
+The correction runs on the computer, without a network connection. It can choose
+the wrong word, but it does not rephrase a text.
 
 ## Simplified spelling
 
@@ -31,6 +30,11 @@ Words of one or two letters only lose their diacritics.
 
 Apostrophes, hyphens and capitals can be left out too: "lhomme" for "l'homme",
 "estce" or "est ce" for "est-ce", "paris" for "Paris".
+
+A word can also be typed as it sounds: "orkestre" for "orchestre", "bato" for
+"bateau", "sience" for "science". This only works when what is typed is neither
+a word nor the simplified spelling of one: "fam" gives "femme", but "fame" gives
+"famé".
 
 ## Marked words
 
@@ -91,9 +95,11 @@ file is optional, and `config.example.toml` is an example of it.
    sentence, which can be a name
 4. For each other word, the model lists the readings with the same simplified
    spelling. A reading is a word, several words joined by a hyphen, or a word
-   after an elided one such as "l'". The correction then keeps the most probable
-   sequence of words in each sentence. The probability of a word depends on the
-   two words before it
+   after an elided one such as "l'". When no reading has this spelling, the
+   model guesses the most probable pronunciations of the typed word in French,
+   and lists the words that have one of them. The correction then keeps the most
+   probable sequence of words in each sentence. The probability of a word
+   depends on the two words before it
 5. A typed word that exists, such as "passe", is replaced only by a much more
    probable one
 6. The first word of each sentence and of each paragraph gets a capital. After a
@@ -107,8 +113,9 @@ file is optional, and `config.example.toml` is an example of it.
 - When two words share a simplified spelling, such as "passe" and "passé", the
   correction can choose the wrong one
 - A name that is also a common word, such as "Pierre", does not get its capital
-- An English or technical word can be replaced by a French one, such as "git" by
-  "gît". To prevent this, mark the word or add it to the settings
+- An English or technical word can be replaced by a French one that is spelled
+  or sounds like it, such as "git" by "gît" and "commits" by "commis". To
+  prevent this, mark the word or add it to the settings
 
 ## Development
 
@@ -118,9 +125,12 @@ checks the format of the files. `mise run fmt` formats the files.
 
 ## Data
 
-The model is built from two public sources, each under its own license:
+The model is built from three public sources, each under its own license:
 
-- [Lexique](http://www.lexique.org), a lexicon of French, under CC BY-SA 4.0
+- [Lexique](http://www.lexique.org), a lexicon of French with the pronunciation
+  of the words, under CC BY-SA 4.0
+- [Lexique-Infra](http://www.lexique.org/databases/Lexique-Infra/), the words of
+  Lexique split into groups of letters with their sounds, under CC BY-SA 4.0
 - The French sentences of [Tatoeba](https://tatoeba.org), under the licenses
   that its [downloads page](https://tatoeba.org/downloads) describes
 

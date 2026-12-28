@@ -1,6 +1,5 @@
 //! Corrects a text.
 
-use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::Result;
@@ -12,7 +11,7 @@ use ortograf::readings::{TokenReadings, find_readings};
 use ortograf::settings::Settings;
 use ortograf::tokens::{CorrectedToken, tokenize};
 
-use crate::files::{open_model, read_input, read_settings};
+use crate::files::{open_model, read_input, read_settings, write_output};
 
 /// Number of tokens shown on each side of a doubtful one.
 const SHOWN_CONTEXT: usize = 6;
@@ -20,7 +19,7 @@ const SHOWN_CONTEXT: usize = 6;
 pub fn correct(file: Option<&Path>, format: Format) -> Result<()> {
     let text = read_input(file)?;
     let correction = correct_text(&text, &open_model()?, &read_settings()?)?;
-    print_text(&write_text(&correction.tokens, format))
+    write_output(&write_text(&correction.tokens, format))
 }
 
 /// Corrects a text, then lists the changed words and the doubtful ones on the
@@ -31,7 +30,7 @@ pub fn correct_with_changes(file: Option<&Path>, format: Format) -> Result<()> {
     let correction = correct_text(&text, &model, &read_settings()?)?;
     let alternatives = find_alternatives(&correction.readings, &model.statistics())?;
 
-    print_text(&write_text(&correction.tokens, format))?;
+    write_output(&write_text(&correction.tokens, format))?;
     // Separates the changes from the text, whose last line may lack its line
     // break.
     eprintln!();
@@ -46,19 +45,15 @@ struct Correction<'a> {
 }
 
 fn correct_text<'a>(text: &'a str, model: &Model, settings: &Settings) -> Result<Correction<'a>> {
-    let readings = find_readings(&tokenize(text), &model.dictionary(), settings)?;
+    let readings = find_readings(
+        &tokenize(text),
+        &model.dictionary(),
+        &model.pronouncer(),
+        settings,
+    )?;
     let chosen = choose_readings(&readings, &model.statistics())?;
     let tokens = capitalize_sentences(&chosen);
     Ok(Correction { readings, tokens })
-}
-
-fn print_text(text: &str) -> Result<()> {
-    let mut output = io::stdout();
-    output.write_all(text.as_bytes())?;
-    // The output keeps a last line without line break until then, and the changes
-    // would come before it.
-    output.flush()?;
-    Ok(())
 }
 
 fn print_changes(tokens: &[CorrectedToken]) {

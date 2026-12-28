@@ -1,6 +1,6 @@
 //! The model: a database that holds the dictionary and the statistics.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -8,6 +8,9 @@ use rusqlite::{Connection, OpenFlags, Statement, params};
 
 use crate::counts::{CountedEntry, EntryKind, SequenceCounts, count_sequences};
 use crate::dictionary::Dictionary;
+use crate::graphemes::{Grapheme, compute_probabilities};
+use crate::pronouncer::{GraphemeId, Pronouncer, write_context};
+use crate::pronunciation::Pronunciation;
 use crate::simplify::SimplifiedForm;
 use crate::statistics::{EntryId, Statistics};
 use crate::tokens::tokenize;
@@ -35,6 +38,15 @@ const SCHEMA: &str = "
     );
     -- The compounds, by the simplified form of their words written together.
     CREATE TABLE compounds (form TEXT, text TEXT, PRIMARY KEY (form, text)) WITHOUT ROWID;
+    CREATE TABLE pronunciations (
+        pronunciation TEXT, text TEXT, PRIMARY KEY (pronunciation, text)
+    ) WITHOUT ROWID;
+    CREATE TABLE graphemes (id INTEGER PRIMARY KEY, letters TEXT, sounds TEXT);
+    -- The context holds the identifiers of the graphemes before this one, if any.
+    CREATE TABLE grapheme_sequences (
+        context TEXT, grapheme INTEGER, probability REAL NOT NULL,
+        PRIMARY KEY (context, grapheme)
+    ) WITHOUT ROWID;
     CREATE TABLE pairs (
         first INTEGER, second INTEGER, count INTEGER NOT NULL,
         PRIMARY KEY (first, second)
@@ -44,7 +56,10 @@ const SCHEMA: &str = "
         PRIMARY KEY (first, second, third)
     ) WITHOUT ROWID;
 ";
-const FORM_INDEX: &str = "CREATE INDEX entries_form ON entries (form)";
+const INDEXES: &str = "
+    CREATE INDEX entries_form ON entries (form);
+    CREATE INDEX graphemes_letters ON graphemes (letters);
+";
 
 pub struct Model {
     connection: Connection,
@@ -70,31 +85,50 @@ impl Model {
         Dictionary::new(&self.connection)
     }
 
+    pub fn pronouncer(&self) -> Pronouncer<'_> {
+        Pronouncer::new(&self.connection)
+    }
+
     pub fn statistics(&self) -> Statistics<'_> {
         Statistics::new(&self.connection)
     }
 }
 
-/// The frequency of each word of a lexicon, in any unit. The order of the words
-/// makes the same data always give the same model.
-pub type Lexicon = BTreeMap<String, f64>;
+/// The words of a lexicon. Their order makes the same data always give the same
+/// model.
+pub type Lexicon = BTreeMap<String, LexiconWord>;
 
-/// Builds a model in an empty database, from correct French sentences and from
-/// a lexicon.
-pub fn build_model(
-    mut connection: Connection,
-    sentences: &[String],
-    lexicon: &Lexicon,
-) -> Result<Model> {
-    let mut counts = count_sequences(sentences);
+#[derive(Debug, Default, PartialEq)]
+pub struct LexiconWord {
+    /// In any unit.
+    pub frequency: f64,
+    pub pronunciations: BTreeSet<Pronunciation>,
+}
+
+/// What a model is built from.
+#[derive(Debug, Default)]
+pub struct ModelSources {
+    /// Correct French sentences.
+    pub sentences: Vec<String>,
+    pub lexicon: Lexicon,
+    /// The graphemes of French words.
+    pub graphemes: Vec<Vec<Grapheme>>,
+}
+
+/// Builds a model in an empty database.
+pub fn build_model(mut connection: Connection, sources: &ModelSources) -> Result<Model> {
+    let lexicon = &sources.lexicon;
+    let mut counts = count_sequences(&sources.sentences);
     counts.add_words(lexicon.keys());
     let transaction = connection.transaction()?;
     transaction.execute_batch(SCHEMA)?;
     insert_entries(&transaction, &counts, lexicon)?;
     insert_compounds(&transaction, &counts.compounds, lexicon)?;
+    insert_pronunciations(&transaction, lexicon)?;
+    insert_graphemes(&transaction, &compute_probabilities(&sources.graphemes))?;
     insert_pairs(&transaction, &counts.pairs)?;
     insert_triples(&transaction, &counts.triples)?;
-    transaction.execute_batch(FORM_INDEX)?;
+    transaction.execute_batch(INDEXES)?;
     transaction.commit()?;
     Ok(Model { connection })
 }
@@ -168,7 +202,7 @@ impl<'a> EntryProbabilities<'a> {
     fn new(counts: &SequenceCounts, lexicon: &'a Lexicon) -> Self {
         Self {
             lexicon,
-            lexicon_total: lexicon.values().sum(),
+            lexicon_total: lexicon.values().map(|word| word.frequency).sum(),
             sentences_total: counts
                 .entries
                 .iter()
@@ -179,7 +213,8 @@ impl<'a> EntryProbabilities<'a> {
 
     fn compute(&self, entry: &CountedEntry) -> f64 {
         let in_sentences = f64::from(entry.count) / self.sentences_total;
-        let frequency = self.lexicon.get(&entry.text).copied().unwrap_or(0.0);
+        let word = self.lexicon.get(&entry.text);
+        let frequency = word.map_or(0.0, |word| word.frequency);
         let in_lexicon = frequency / self.lexicon_total;
         SENTENCES_WEIGHT * in_sentences
             + (1.0 - SENTENCES_WEIGHT) * in_lexicon
@@ -212,6 +247,49 @@ fn is_compound(word: &str) -> bool {
     !word.contains(char::is_whitespace) && tokenize(word).len() > 1
 }
 
+fn insert_pronunciations(connection: &Connection, lexicon: &Lexicon) -> Result<()> {
+    let mut insertion =
+        connection.prepare("INSERT INTO pronunciations (pronunciation, text) VALUES (?, ?)")?;
+    for (text, word) in lexicon {
+        for pronunciation in &word.pronunciations {
+            insertion.execute([pronunciation.as_str(), text])?;
+        }
+    }
+    Ok(())
+}
+
+/// Inserts the probability of each last grapheme of a sequence after the others,
+/// and the graphemes themselves.
+fn insert_graphemes(
+    connection: &Connection,
+    probabilities: &BTreeMap<Vec<Grapheme>, f64>,
+) -> Result<()> {
+    let markers = [Grapheme::start(), Grapheme::end()];
+    let ids = number_graphemes(probabilities.keys(), &markers);
+    let mut insertion =
+        connection.prepare("INSERT INTO graphemes (id, letters, sounds) VALUES (?, ?, ?)")?;
+    for (grapheme, id) in &ids {
+        insertion.execute(params![id.0, grapheme.letters, grapheme.sounds])?;
+    }
+    let mut insertion = connection.prepare(
+        "INSERT INTO grapheme_sequences (context, grapheme, probability) VALUES (?, ?, ?)",
+    )?;
+    for (sequence, probability) in probabilities {
+        let (last, context) = sequence.split_last().context("a sequence is empty")?;
+        let context = write_context(context.iter().map(|grapheme| ids[grapheme]));
+        insertion.execute(params![context, ids[last].0, probability])?;
+    }
+    Ok(())
+}
+
+fn number_graphemes<'a>(
+    sequences: impl Iterator<Item = &'a Vec<Grapheme>>,
+    markers: &'a [Grapheme],
+) -> BTreeMap<&'a Grapheme, GraphemeId> {
+    let graphemes: BTreeSet<_> = sequences.flatten().chain(markers).collect();
+    graphemes.into_iter().zip((0..).map(GraphemeId)).collect()
+}
+
 fn insert_pairs(connection: &Connection, pairs: &HashMap<[EntryId; 2], u32>) -> Result<()> {
     let mut insertion =
         connection.prepare("INSERT INTO pairs (first, second, count) VALUES (?, ?, ?)")?;
@@ -239,11 +317,21 @@ pub mod tests {
     use super::*;
 
     pub fn build(sentences: &[&str], lexicon: &[(&str, f64)]) -> Model {
-        let sentences: Vec<_> = sentences.iter().map(|text| text.to_string()).collect();
-        let lexicon = lexicon
-            .iter()
-            .map(|(word, f)| (word.to_string(), *f))
-            .collect();
-        build_model(Connection::open_in_memory().unwrap(), &sentences, &lexicon).unwrap()
+        let sources = ModelSources {
+            sentences: sentences.iter().map(|text| text.to_string()).collect(),
+            lexicon: lexicon
+                .iter()
+                .map(|(word, frequency)| (word.to_string(), build_word(*frequency)))
+                .collect(),
+            ..ModelSources::default()
+        };
+        build_model(Connection::open_in_memory().unwrap(), &sources).unwrap()
+    }
+
+    fn build_word(frequency: f64) -> LexiconWord {
+        LexiconWord {
+            frequency,
+            ..LexiconWord::default()
+        }
     }
 }

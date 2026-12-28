@@ -5,30 +5,33 @@ use std::path::Path;
 use std::process;
 
 use anyhow::{Context, Result};
-use ortograf::model::{Lexicon, build_model};
-use ortograf::sources::{fetch_lexicon, fetch_sentences};
+use ortograf::model::{ModelSources, build_model};
+use ortograf::sources::{fetch_graphemes, fetch_lexicon, fetch_sentences};
 use rusqlite::Connection;
 
 use crate::files::find_model_path;
 
 pub fn build() -> Result<()> {
     let path = find_model_path()?;
-    eprintln!("Downloading the lexicon and the sentences…");
-    let lexicon = fetch_lexicon()?;
-    let sentences = fetch_sentences()?;
-    eprintln!("Building the model from {} sentences…", sentences.len());
-    replace_model(&path, &sentences, &lexicon)?;
+    eprintln!("Downloading the lexicon, the graphemes and the sentences…");
+    let sources = ModelSources {
+        lexicon: fetch_lexicon()?,
+        graphemes: fetch_graphemes()?,
+        sentences: fetch_sentences()?,
+    };
+    eprintln!("Building the model…");
+    replace_model(&path, &sources)?;
     eprintln!("Model written to {}", path.display());
     Ok(())
 }
 
 /// Builds the model in a temporary file, so that a failure keeps the current
 /// one.
-fn replace_model(path: &Path, sentences: &[String], lexicon: &Lexicon) -> Result<()> {
+fn replace_model(path: &Path, sources: &ModelSources) -> Result<()> {
     let directory = path.parent().context("the model has no directory")?;
     fs::create_dir_all(directory)?;
     let temporary = path.with_extension(format!("{}.tmp", process::id()));
-    if let Err(error) = write_model(&temporary, sentences, lexicon) {
+    if let Err(error) = write_model(&temporary, sources) {
         fs::remove_file(&temporary).ok();
         return Err(error);
     }
@@ -36,7 +39,7 @@ fn replace_model(path: &Path, sentences: &[String], lexicon: &Lexicon) -> Result
     Ok(())
 }
 
-fn write_model(path: &Path, sentences: &[String], lexicon: &Lexicon) -> Result<()> {
-    build_model(Connection::open(path)?, sentences, lexicon)?;
+fn write_model(path: &Path, sources: &ModelSources) -> Result<()> {
+    build_model(Connection::open(path)?, sources)?;
     Ok(())
 }

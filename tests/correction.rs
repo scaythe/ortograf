@@ -1,7 +1,7 @@
 //! Tests the steps of the correction together.
 
 use ortograf::choice::choose_readings;
-use ortograf::model::{Lexicon, build_model};
+use ortograf::model::{Lexicon, LexiconWord, ModelSources, build_model};
 use ortograf::readings::find_readings;
 use ortograf::settings::Settings;
 use ortograf::tokens::{TokenKind, tokenize};
@@ -72,22 +72,38 @@ fn correct_accepts_an_empty_text() {
 }
 
 fn correct(text: &str) -> String {
-    let sentences = SENTENCES.map(str::to_owned);
-    let connection = Connection::open_in_memory().unwrap();
-    let model = build_model(connection, &sentences, &list_words(&sentences)).unwrap();
+    let sources = ModelSources {
+        sentences: SENTENCES.map(str::to_owned).into(),
+        lexicon: list_words(&SENTENCES),
+        ..ModelSources::default()
+    };
+    let model = build_model(Connection::open_in_memory().unwrap(), &sources).unwrap();
     let settings = Settings::parse(SETTINGS).unwrap();
-    let readings = find_readings(&tokenize(text), &model.dictionary(), &settings).unwrap();
+    let readings = find_readings(
+        &tokenize(text),
+        &model.dictionary(),
+        &model.pronouncer(),
+        &settings,
+    )
+    .unwrap();
     let corrected = choose_readings(&readings, &model.statistics()).unwrap();
     corrected.into_iter().map(|token| token.text).collect()
 }
 
-fn list_words(sentences: &[String]) -> Lexicon {
+fn list_words(sentences: &[&str]) -> Lexicon {
     sentences
         .iter()
         .flat_map(|sentence| tokenize(sentence))
         .filter(|token| token.kind == TokenKind::Word)
         .map(|token| token.text.to_lowercase())
         .chain(["gît", "sale", "salle"].map(str::to_owned))
-        .map(|word| (word, 1.0))
+        .map(|word| (word, build_word()))
         .collect()
+}
+
+fn build_word() -> LexiconWord {
+    LexiconWord {
+        frequency: 1.0,
+        ..LexiconWord::default()
+    }
 }

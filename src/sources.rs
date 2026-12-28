@@ -5,21 +5,35 @@ use std::io::{BufRead, BufReader, Read};
 use anyhow::{Context, Result, bail};
 use bzip2::read::MultiBzDecoder;
 
-use crate::model::Lexicon;
+use crate::graphemes::Grapheme;
+use crate::model::{Lexicon, LexiconWord};
+use crate::pronunciation::Pronunciation;
 
 const LEXICON_URL: &str = "https://www.lexique.org/databases/Lexique383/Lexique383.tsv";
 const WORD_COLUMN: &str = "ortho";
+const PHONEMES_COLUMN: &str = "phon";
 /// Occurrences per million words of film subtitles.
 const FILMS_FREQUENCY_COLUMN: &str = "freqfilms2";
 /// Occurrences per million words of books.
 const BOOKS_FREQUENCY_COLUMN: &str = "freqlivres";
 
+/// The words of Lexique, split into graphemes by Lexique-Infra.
+const GRAPHEMES_URL: &str = "http://www.lexique.org/databases/Lexique-Infra/\
+     Lexique-Infra%201.00/Lexique.Infra.Corresp.Graph%C3%A8me.Phon%C3%A8me.tsv";
+const GRAPHEMES_COLUMN: &str = "assoc";
+
 const SENTENCES_URL: &str =
     "https://downloads.tatoeba.org/exports/per_language/fra/fra_sentences.tsv.bz2";
 
-/// Downloads the words of Lexique, with their frequency.
+/// Downloads the words of Lexique, with their frequency and their
+/// pronunciations.
 pub fn fetch_lexicon() -> Result<Lexicon> {
     parse_lexicon(BufReader::new(download(LEXICON_URL)?))
+}
+
+/// Downloads the graphemes of the words of Lexique.
+pub fn fetch_graphemes() -> Result<Vec<Vec<Grapheme>>> {
+    parse_graphemes(BufReader::new(download(GRAPHEMES_URL)?))
 }
 
 /// Downloads the French sentences of Tatoeba.
@@ -43,9 +57,11 @@ fn parse_lexicon(mut content: impl BufRead) -> Result<Lexicon> {
 
     let mut lexicon = Lexicon::new();
     for line in content.lines() {
-        let (word, frequency) = columns.read_line(&line?)?;
+        let (text, described) = columns.read_line(&line?)?;
         // A word has one line for each of its parts of speech.
-        *lexicon.entry(word).or_default() += frequency;
+        let word = lexicon.entry(text).or_default();
+        word.frequency += described.frequency;
+        word.pronunciations.extend(described.pronunciations);
     }
     Ok(lexicon)
 }
@@ -53,37 +69,79 @@ fn parse_lexicon(mut content: impl BufRead) -> Result<Lexicon> {
 /// The positions of the columns of the lexicon.
 struct LexiconColumns {
     word: usize,
+    phonemes: usize,
     films_frequency: usize,
     books_frequency: usize,
 }
 
 impl LexiconColumns {
     fn find(header: &str) -> Result<Self> {
-        let columns: Vec<&str> = header.trim_end().split('\t').collect();
-        let find_column = |name: &str| {
-            let position = columns.iter().position(|column| *column == name);
-            position.with_context(|| format!("the lexicon lacks the column {name}"))
-        };
         Ok(Self {
-            word: find_column(WORD_COLUMN)?,
-            films_frequency: find_column(FILMS_FREQUENCY_COLUMN)?,
-            books_frequency: find_column(BOOKS_FREQUENCY_COLUMN)?,
+            word: find_column(header, WORD_COLUMN)?,
+            phonemes: find_column(header, PHONEMES_COLUMN)?,
+            films_frequency: find_column(header, FILMS_FREQUENCY_COLUMN)?,
+            books_frequency: find_column(header, BOOKS_FREQUENCY_COLUMN)?,
         })
     }
 
-    /// Returns the word of a line, and its frequency in films and in books
-    /// together.
-    fn read_line(&self, line: &str) -> Result<(String, f64)> {
-        let fields: Vec<&str> = line.split('\t').collect();
-        let read_field = |column: usize| {
-            let field = fields.get(column).copied();
-            field.with_context(|| format!("incomplete line in the lexicon: {line}"))
+    /// Returns the word of a line, with its pronunciation, and its frequency in
+    /// films and in books together.
+    fn read_line(&self, line: &str) -> Result<(String, LexiconWord)> {
+        let films_frequency: f64 = read_field(line, self.films_frequency)?.parse()?;
+        let books_frequency: f64 = read_field(line, self.books_frequency)?.parse()?;
+        let phonemes = read_field(line, self.phonemes)?;
+        let word = LexiconWord {
+            frequency: films_frequency + books_frequency,
+            pronunciations: [Pronunciation::from_lexique(phonemes)].into(),
         };
-        let films_frequency: f64 = read_field(self.films_frequency)?.parse()?;
-        let books_frequency: f64 = read_field(self.books_frequency)?.parse()?;
-        let word = read_field(self.word)?.to_owned();
-        Ok((word, films_frequency + books_frequency))
+        Ok((read_field(line, self.word)?.to_owned(), word))
     }
+}
+
+fn parse_graphemes(mut content: impl BufRead) -> Result<Vec<Vec<Grapheme>>> {
+    let mut header = String::new();
+    content.read_line(&mut header)?;
+    let column = find_column(&header, GRAPHEMES_COLUMN)?;
+
+    let mut words = Vec::new();
+    for line in content.lines() {
+        let line = line?;
+        let association = read_field(&line, column)?;
+        // The full stop of "tél." looks like the separator of the graphemes.
+        if !association.contains("..") {
+            words.push(split_graphemes(association)?);
+        }
+    }
+    Ok(words)
+}
+
+/// Reads the graphemes of a word with their sounds, such as "ch-S.â-a.t-t.eau-o".
+pub(crate) fn split_graphemes(association: &str) -> Result<Vec<Grapheme>> {
+    let read = |grapheme: &str| {
+        let parts = grapheme.rsplit_once('-');
+        let (letters, phonemes) =
+            parts.with_context(|| format!("unknown grapheme in {association}"))?;
+        Ok(Grapheme::from_lexique(letters, phonemes))
+    };
+    association
+        .trim_end_matches('.')
+        .split('.')
+        .map(read)
+        .collect()
+}
+
+/// Returns the position of a column in a table separated by tabs.
+fn find_column(header: &str, name: &str) -> Result<usize> {
+    let position = header
+        .trim_end()
+        .split('\t')
+        .position(|column| column == name);
+    position.with_context(|| format!("the data lacks the column {name}"))
+}
+
+fn read_field(line: &str, column: usize) -> Result<&str> {
+    let field = line.split('\t').nth(column);
+    field.with_context(|| format!("incomplete line in the data: {line}"))
 }
 
 /// Reads lines made of an identifier, a language and a sentence.
@@ -104,17 +162,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_lexicon_adds_the_frequencies_of_a_word() {
-        let content = "ortho\tphon\tfreqfilms2\tfreqlivres\na\ta\t1\t2\na\ta\t3\t4.5\n";
+    fn parse_lexicon_joins_the_lines_of_a_word() {
+        let content = "ortho\tphon\tfreqfilms2\tfreqlivres\nplus\tply\t1\t2\nplus\tplys\t3\t4.5\n";
 
         let actual = parse_lexicon(content.as_bytes()).unwrap();
 
-        assert_eq!(actual, Lexicon::from([("a".to_owned(), 10.5)]));
+        let expected = LexiconWord {
+            frequency: 10.5,
+            pronunciations: ["ply", "plys"].map(Pronunciation::from_lexique).into(),
+        };
+        assert_eq!(actual, Lexicon::from([("plus".to_owned(), expected)]));
     }
 
     #[test]
     fn parse_lexicon_rejects_a_file_without_the_expected_columns() {
         assert!(parse_lexicon("word\tfrequency\n".as_bytes()).is_err());
+    }
+
+    #[test]
+    fn parse_graphemes_reads_the_letters_and_the_sounds() {
+        let content = "item\tassoc\nchâteaux\tch-S.â-a.t-t.eau-o.x-#\ntél.\tt-t.é-e.l-l..-#\n";
+
+        let actual = parse_graphemes(content.as_bytes()).unwrap();
+
+        let expected = [("ch", "S"), ("a", "a"), ("t", "t"), ("eau", "o"), ("x", "")];
+        let expected = expected.map(|(letters, sounds)| Grapheme {
+            letters: letters.to_owned(),
+            sounds: sounds.to_owned(),
+        });
+        assert_eq!(actual, [expected]);
+    }
+
+    #[test]
+    fn parse_graphemes_rejects_a_grapheme_without_sounds() {
+        assert!(parse_graphemes("assoc\na-a.b\n".as_bytes()).is_err());
     }
 
     #[test]

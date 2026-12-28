@@ -1,6 +1,5 @@
 //! Lists the possible readings of a text, as lines of JSON.
 
-use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::Result;
@@ -8,7 +7,7 @@ use ortograf::readings::{TokenReadings, find_readings};
 use ortograf::tokens::{TokenKind, tokenize};
 use serde::Serialize;
 
-use crate::files::{open_model, read_input, read_settings};
+use crate::files::{open_model, read_input, read_settings, write_output};
 
 /// A line of the output.
 #[derive(Serialize)]
@@ -23,16 +22,22 @@ pub fn list_readings(file: Option<&Path>) -> Result<()> {
     let text = read_input(file)?;
     let model = open_model()?;
     let settings = read_settings()?;
-    let readings = find_readings(&tokenize(&text), &model.dictionary(), &settings)?;
-    print_lines(&readings)
+    let readings = find_readings(
+        &tokenize(&text),
+        &model.dictionary(),
+        &model.pronouncer(),
+        &settings,
+    )?;
+    write_output(&write_lines(&readings)?)
 }
 
-fn print_lines(readings: &[TokenReadings]) -> Result<()> {
-    let mut output = io::stdout().lock();
-    for line in readings.iter().map(describe_token) {
-        writeln!(output, "{}", serde_json::to_string(&line)?)?;
+fn write_lines(readings: &[TokenReadings]) -> Result<String> {
+    let mut lines = String::new();
+    for token_readings in readings {
+        lines.push_str(&serde_json::to_string(&describe_token(token_readings))?);
+        lines.push('\n');
     }
-    Ok(())
+    Ok(lines)
 }
 
 fn describe_token<'a>(token_readings: &'a TokenReadings) -> Line<'a> {

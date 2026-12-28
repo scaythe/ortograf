@@ -3,9 +3,10 @@
 mod commands;
 mod files;
 
+use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Error, Result};
 use clap::{Parser, Subcommand};
 use ortograf::output::Format;
 
@@ -50,7 +51,21 @@ enum Command {
 }
 
 fn main() -> Result<()> {
-    match Arguments::parse().command {
+    match run(Arguments::parse().command) {
+        Err(error) if is_closed_output(&error) => Ok(()),
+        result => result,
+    }
+}
+
+/// Tells whether the program that reads the output has stopped, as "head" does
+/// after its last line.
+fn is_closed_output(error: &Error) -> bool {
+    let error = error.downcast_ref::<io::Error>();
+    error.is_some_and(|error| error.kind() == ErrorKind::BrokenPipe)
+}
+
+fn run(command: Command) -> Result<()> {
+    match command {
         Command::Build => build(),
         Command::Correct {
             file,

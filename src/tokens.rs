@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::elision::ELIDED_WORDS;
 use crate::words::normalize_word;
 
 /// A block of code, a run of spaces, or a run of other characters.
@@ -19,10 +20,6 @@ static TECHNICAL: LazyLock<Regex> = LazyLock::new(|| {
 static PIECE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}+['’]?|\d+|.").unwrap());
 
 const SURROUNDING_PUNCTUATION: &str = "()[]«»“”\"'’,;:.!?…*";
-/// The words that an apostrophe can end, in place of their last vowel.
-pub const ELIDED_WORDS: [&str; 13] = [
-    "c", "d", "j", "l", "m", "n", "s", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu",
-];
 pub const HYPHEN: &str = "-";
 const APOSTROPHES: [char; 2] = ['\'', '’'];
 
