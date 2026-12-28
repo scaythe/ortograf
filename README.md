@@ -62,6 +62,15 @@ Without a closing mark, the opening one only covers the next word. A word marked
 by a single `_` also stays as it is in the rest of the text, where it does not
 need the mark.
 
+## Quotes
+
+Text between two `"` stays as it is, even across several paragraphs. Use this to
+protect pasted text. A `"` that is never closed protects nothing. Text between
+`«` and `»` is corrected.
+
+If the quoted text itself contains a `"`, the protection ends at the first `"`
+that can close the quote, and the rest of the quoted text may be corrected.
+
 ## Usage
 
 Install the tools of `mise.toml` with `mise install`. Then `mise run install`
@@ -99,8 +108,8 @@ file is optional, and `config.example.toml` is an example of it.
 
 ## Correction
 
-1. The text is split into words. Marked words, addresses, paths, identifiers and
-   acronyms stay as they are
+1. The text is split into words. Marked words, text between two `"`, addresses,
+   paths, identifiers and acronyms stay as they are
 2. An abbreviation of the settings is replaced by its full text, and a word of
    the settings gets the spelling that it has there
 3. An expression of the lexicon typed as separate words, such as "sine qua non",

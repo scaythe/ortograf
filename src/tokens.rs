@@ -25,8 +25,9 @@ const APOSTROPHES: [char; 2] = ['\'', '’'];
 
 const ITALIC_MARKER: char = '_';
 const CODE_MARKER: char = '`';
-/// What can come just before a marker that opens, besides a space.
-const BEFORE_MARKER: &str = "([{«“\"'’*";
+const DOUBLE_QUOTATION_MARK: char = '"';
+/// What can come just before a marker or a `"` that opens, besides a space.
+const BEFORE_OPENING: &str = "([{«“\"'’*";
 /// What ends a marked word without being part of it. A closing parenthesis is
 /// part of a word that holds an opening one.
 const AFTER_MARKED_WORD: &str = ",;:.!?…»”\"'’]}*";
@@ -41,6 +42,8 @@ pub enum TokenKind {
     Italic,
     /// A word that a backquote precedes, or a text between two of them.
     Code,
+    /// A text between two `"`, which are part of it.
+    Quote,
     /// A punctuation mark or a number.
     Mark,
     Space,
@@ -70,7 +73,11 @@ impl<'a> Token<'a> {
         match self.kind {
             TokenKind::Mark => matches!(self.text, "." | "!" | "?" | "…"),
             TokenKind::Space => self.ends_paragraph(),
-            TokenKind::Word | TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => false,
+            TokenKind::Word
+            | TokenKind::Verbatim
+            | TokenKind::Italic
+            | TokenKind::Code
+            | TokenKind::Quote => false,
         }
     }
 
@@ -93,7 +100,11 @@ impl<'a> Token<'a> {
         match self.kind {
             TokenKind::Italic => Some(ITALIC_MARKER),
             TokenKind::Code => Some(CODE_MARKER),
-            TokenKind::Word | TokenKind::Verbatim | TokenKind::Mark | TokenKind::Space => None,
+            TokenKind::Word
+            | TokenKind::Verbatim
+            | TokenKind::Quote
+            | TokenKind::Mark
+            | TokenKind::Space => None,
         }
     }
 }
@@ -120,35 +131,63 @@ pub fn tokenize(text: &str) -> Vec<Token<'_>> {
     tokens
 }
 
-/// Reads the marked text or the chunk at the start of `rest`.
+/// Reads the protected text or the chunk at the start of `rest`.
 fn read_tokens<'a>(before: &str, rest: &'a str) -> Vec<Token<'a>> {
-    if let Some(marked) = read_marked(before, rest) {
-        return vec![marked];
+    if let Some(protected) = read_protected(before, rest) {
+        return vec![protected];
     }
     let chunk = CHUNK.find(rest).expect("the rest is not empty").as_str();
     let holds_whitespace = chunk.contains(char::is_whitespace);
     let end = if holds_whitespace {
         None
     } else {
-        find_marked(chunk, rest)
+        find_protected(chunk, rest)
     };
     tokenize_chunk(&chunk[..end.unwrap_or(chunk.len())])
 }
 
-/// Finds the marked text that starts inside a chunk, after its first
+/// Finds the protected text that starts inside a chunk, after its first
 /// character.
-fn find_marked(chunk: &str, rest: &str) -> Option<usize> {
+fn find_protected(chunk: &str, rest: &str) -> Option<usize> {
     let positions = chunk.char_indices().map(|(position, _)| position);
     positions
         .skip(1)
-        .find(|position| read_marked(&rest[..*position], &rest[*position..]).is_some())
+        .find(|position| read_protected(&rest[..*position], &rest[*position..]).is_some())
 }
 
-fn read_marked<'a>(before: &str, rest: &'a str) -> Option<Token<'a>> {
-    let can_open = |c: char| c.is_whitespace() || BEFORE_MARKER.contains(c);
+/// Reads the quote or the marked text at the start of `rest`.
+fn read_protected<'a>(before: &str, rest: &'a str) -> Option<Token<'a>> {
+    let can_open = |c: char| c.is_whitespace() || BEFORE_OPENING.contains(c);
     if !before.chars().next_back().is_none_or(can_open) {
         return None;
     }
+    read_quote(rest).or_else(|| read_marked(rest))
+}
+
+fn read_quote(rest: &str) -> Option<Token<'_>> {
+    let content = rest.strip_prefix(DOUBLE_QUOTATION_MARK)?;
+    if !content.starts_with(|c: char| !c.is_whitespace() && c != DOUBLE_QUOTATION_MARK) {
+        return None;
+    }
+    let mut marks = content.match_indices(DOUBLE_QUOTATION_MARK);
+    let (position, _) = marks.find(|(position, _)| closes_quote(content, *position))?;
+    let length = position + 2 * DOUBLE_QUOTATION_MARK.len_utf8();
+    Some(token(&rest[..length], TokenKind::Quote))
+}
+
+/// Tells whether the `"` at this position closes a quote. After a space, it only
+/// does so when it cannot open another one, as on its own line after a pasted
+/// text.
+fn closes_quote(content: &str, position: usize) -> bool {
+    let follows_space = content[..position].ends_with(char::is_whitespace);
+    let after = &content[position + DOUBLE_QUOTATION_MARK.len_utf8()..];
+    if follows_space {
+        return after.is_empty() || after.starts_with(char::is_whitespace);
+    }
+    !after.starts_with(is_word_character)
+}
+
+fn read_marked(rest: &str) -> Option<Token<'_>> {
     let (marker, kind) = match rest.chars().next()? {
         ITALIC_MARKER => (ITALIC_MARKER, TokenKind::Italic),
         CODE_MARKER => (CODE_MARKER, TokenKind::Code),
@@ -264,7 +303,7 @@ pub fn keep_text(token: Token) -> CorrectedToken {
 
 #[cfg(test)]
 mod tests {
-    use super::TokenKind::{Code, Italic, Mark, Space, Verbatim, Word};
+    use super::TokenKind::{Code, Italic, Mark, Quote, Space, Verbatim, Word};
     use super::*;
 
     #[test]
@@ -302,7 +341,7 @@ mod tests {
 
     #[test]
     fn tokenize_keeps_every_short_text() {
-        const CHARACTERS: [&str; 9] = ["a", "l", "'", "`", "_", ".", "-", " ", "\n"];
+        const CHARACTERS: [&str; 10] = ["a", "l", "'", "\"", "`", "_", ".", "-", " ", "\n"];
         let mut texts = vec![String::new()];
         for _ in 0..5 {
             texts = texts
@@ -344,6 +383,43 @@ mod tests {
                 ],
             ),
             ("`main(),", vec![("`main()", Code), (",", Mark)]),
+        ];
+
+        for (text, expected) in cases {
+            let actual: Vec<_> = tokenize(text).iter().map(|t| (t.text, t.kind)).collect();
+
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn tokenize_finds_the_quotes() {
+        let quote = "\"a \"b\"";
+        let cases = [
+            ("\"a b\"", vec![("\"a b\"", Quote)]),
+            ("\"a\n\nb\n\"", vec![("\"a\n\nb\n\"", Quote)]),
+            (
+                "l'\"a\".",
+                vec![("l'", Word), ("\"a\"", Quote), (".", Mark)],
+            ),
+            ("(\"a\")", vec![("(", Mark), ("\"a\"", Quote), (")", Mark)]),
+            (
+                "\"a `b\" c",
+                vec![("\"a `b\"", Quote), (" ", Space), ("c", Word)],
+            ),
+            (
+                "\"a \"b\" c\"",
+                vec![(quote, Quote), (" ", Space), ("c", Word), ("\"", Mark)],
+            ),
+            (
+                "\"a b",
+                vec![("\"", Mark), ("a", Word), (" ", Space), ("b", Word)],
+            ),
+            (
+                "\" a\"",
+                vec![("\"", Mark), (" ", Space), ("a", Word), ("\"", Mark)],
+            ),
+            ("«a»", vec![("«", Mark), ("a", Word), ("»", Mark)]),
         ];
 
         for (text, expected) in cases {

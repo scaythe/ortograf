@@ -66,6 +66,16 @@ fn correct_keeps_unknown_words_and_code() {
 }
 
 #[test]
+fn correct_keeps_the_text_between_double_quotation_marks() {
+    assert_eq!(
+        correct("il va a la mer \"il a la cle\""),
+        "il va à la mer \"il a la cle\""
+    );
+    assert_eq!(correct("« il a la cle »"), "« il a la clé »");
+    assert_eq!(correct("\"il a la cle"), "\"il a la clé");
+}
+
+#[test]
 fn correct_applies_the_settings() {
     assert_eq!(correct("git"), "git");
     assert_eq!(correct("zoe"), "Zoé");

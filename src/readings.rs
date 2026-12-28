@@ -160,6 +160,7 @@ impl ReadingFinder<'_> {
                 | TokenKind::Verbatim
                 | TokenKind::Italic
                 | TokenKind::Code
+                | TokenKind::Quote
                 | TokenKind::Mark => {
                     let word = words.next().expect("the expression has as many words");
                     self.write_reading(token.text, word, Origin::Spelling)?
@@ -179,7 +180,7 @@ impl ReadingFinder<'_> {
             TokenKind::Space => self.read_space(sentence, index)?,
             TokenKind::Word => self.read_word(sentence, index)?,
             TokenKind::Mark => vec![keep(token.text)],
-            TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => {
+            TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code | TokenKind::Quote => {
                 vec![keep_verbatim(token.text)]
             }
         };

@@ -85,7 +85,7 @@ impl SequenceCounts {
                 TokenKind::Space => continue,
                 TokenKind::Word => self.add_entry(&normalize_word(token.text), EntryKind::Word),
                 TokenKind::Mark => self.add_entry(token.text, EntryKind::Mark),
-                TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => {
+                TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code | TokenKind::Quote => {
                     self.add_entry(VERBATIM, EntryKind::Mark)
                 }
             };

@@ -58,6 +58,7 @@ fn name_kind(kind: TokenKind) -> &'static str {
         TokenKind::Verbatim => "verbatim",
         TokenKind::Italic => "italic",
         TokenKind::Code => "code",
+        TokenKind::Quote => "quote",
         TokenKind::Mark => "mark",
         TokenKind::Space => "space",
     }

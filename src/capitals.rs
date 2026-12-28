@@ -34,7 +34,11 @@ fn find_first_words(tokens: &[Token]) -> Vec<usize> {
         starts_sentence = match token.kind {
             TokenKind::Space => starts_sentence || ends_sentence(&tokens[..index], token),
             TokenKind::Mark => starts_sentence && OPENING_MARKS.contains(token.text),
-            TokenKind::Word | TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code => false,
+            TokenKind::Word
+            | TokenKind::Verbatim
+            | TokenKind::Italic
+            | TokenKind::Code
+            | TokenKind::Quote => false,
         };
     }
     first_words

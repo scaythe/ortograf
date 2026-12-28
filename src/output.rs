@@ -27,7 +27,11 @@ fn write_markdown(corrected: &[CorrectedToken]) -> String {
     let write = |CorrectedToken { token, text }: &CorrectedToken| match token.kind {
         TokenKind::Italic => format!("_{}_", token.content()),
         TokenKind::Code => format!("`{}`", token.content()),
-        TokenKind::Word | TokenKind::Verbatim | TokenKind::Mark | TokenKind::Space => text.clone(),
+        TokenKind::Word
+        | TokenKind::Verbatim
+        | TokenKind::Quote
+        | TokenKind::Mark
+        | TokenKind::Space => text.clone(),
     };
     corrected.iter().map(write).collect()
 }
@@ -41,7 +45,11 @@ fn write_html(corrected: &[CorrectedToken]) -> String {
 fn write_plain(corrected: &[CorrectedToken]) -> String {
     let write = |CorrectedToken { token, text }: &CorrectedToken| match token.kind {
         TokenKind::Italic | TokenKind::Code => token.content().to_owned(),
-        TokenKind::Word | TokenKind::Verbatim | TokenKind::Mark | TokenKind::Space => text.clone(),
+        TokenKind::Word
+        | TokenKind::Verbatim
+        | TokenKind::Quote
+        | TokenKind::Mark
+        | TokenKind::Space => text.clone(),
     };
     corrected.iter().map(write).collect()
 }
