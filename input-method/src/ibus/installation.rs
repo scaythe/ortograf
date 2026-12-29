@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
 
@@ -10,18 +11,19 @@ use super::{BUS_NAME, ENGINE_NAME};
 const SERVICE: &str = "org.freedesktop.IBus.session.GNOME.service";
 const SYSTEM_COMPONENTS: &str = "/usr/share/ibus/component";
 
-/// What the user has to do once the files are written.
+/// What the user has to do after the first installation.
 pub const NEXT_STEP: &str =
-    "Log in again, then add \"ortograf\" to the French input sources of GNOME.";
+    "If it is not there yet, add \"ortograf\" to the French input sources of GNOME.";
 
-/// Writes the files that make IBus run a program with some arguments. IBus reads
-/// them when it starts.
+/// Makes IBus run a program with some arguments, and restarts IBus when it is
+/// running.
 pub fn install(program: &Path, arguments: &[&str]) -> Result<()> {
     let components = find_components_directory()?;
     let component = describe_component(program, arguments)?;
     let service = describe_service(&components)?;
     write_file(&components.join("ortograf.xml"), &component)?;
-    write_file(&find_service_settings()?, &service)
+    write_file(&find_service_settings()?, &service)?;
+    restart_ibus()
 }
 
 fn find_components_directory() -> Result<PathBuf> {
@@ -95,6 +97,23 @@ fn write_file(path: &Path, text: &str) -> Result<()> {
     let directory = path.parent().context("the file has no directory")?;
     fs::create_dir_all(directory)?;
     fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// IBus only reads the files when it starts.
+fn restart_ibus() -> Result<()> {
+    run_systemctl(&["daemon-reload"])?;
+    run_systemctl(&["try-restart", SERVICE])
+}
+
+fn run_systemctl(arguments: &[&str]) -> Result<()> {
+    let status = Command::new("systemctl")
+        .arg("--user")
+        .args(arguments)
+        .status()
+        .context("cannot run systemctl")?;
+    let arguments = arguments.join(" ");
+    ensure!(status.success(), "systemctl --user {arguments} failed");
+    Ok(())
 }
 
 #[cfg(test)]

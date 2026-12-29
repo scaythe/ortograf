@@ -131,8 +131,8 @@ The input method corrects a text directly in the application where it is typed.
 It suits a sentence better than a long text. It works with IBus, the input
 method framework of GNOME.
 
-To install it, run `ortograf input-method install`, log in again, then add
-"ortograf" to the French input sources in the settings of GNOME. To use the
+To install it, run `ortograf input-method install`, which restarts IBus, then
+add "ortograf" to the French input sources in the settings of GNOME. To use the
 input method, select "ortograf" among the input sources.
 
 To remove the input method, remove "ortograf" from the input sources, then
