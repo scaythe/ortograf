@@ -8,4 +8,5 @@ mod composition;
 mod ibus;
 mod session;
 
+pub use ibus::installation::{NEXT_STEP, install};
 pub use ibus::run;

@@ -8,6 +8,7 @@ description = "An input method that corrects a text while it is typed in another
 
 [dependencies]
 anyhow.workspace = true
+dirs.workspace = true
 ortograf.workspace = true
 xkeysym = "0.2.1"
 zbus = { version = "6.9.0", features = ["ibus"] }

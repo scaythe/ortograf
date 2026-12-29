@@ -5,6 +5,7 @@
 
 mod engine;
 mod factory;
+pub mod installation;
 mod keys;
 mod menu;
 mod text;
@@ -15,6 +16,7 @@ use zbus::{block_on, connection};
 use engine::Engine;
 use factory::Factory;
 
+const ENGINE_NAME: &str = "ortograf";
 const BUS_NAME: &str = "org.freedesktop.IBus.Ortograf";
 const FACTORY_PATH: &str = "/org/freedesktop/IBus/Factory";
 const ENGINE_PATH: &str = "/org/freedesktop/IBus/Engine/Ortograf";

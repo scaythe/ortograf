@@ -13,6 +13,7 @@ use ortograf::output::Format;
 use commands::build::build;
 use commands::correct::{correct, correct_with_changes};
 use commands::evaluate::evaluate;
+use commands::input_method::install_input_method;
 use commands::readings::list_readings;
 
 #[derive(Parser)]
@@ -47,10 +48,21 @@ enum Command {
         /// Texts to restore, the standard input by default.
         files: Vec<PathBuf>,
     },
-    /// Corrects a text while it is typed in another application. The system
-    /// starts this command, through IBus on Linux.
-    InputMethod,
+    /// Corrects a text while it is typed in another application.
+    #[command(subcommand)]
+    InputMethod(InputMethodCommand),
 }
+
+#[derive(Subcommand)]
+enum InputMethodCommand {
+    /// Declares the input method to IBus, for the current user of GNOME.
+    Install,
+    /// Answers the system, which starts this command itself.
+    Run,
+}
+
+/// The arguments of [`InputMethodCommand::Run`].
+const RUN_INPUT_METHOD: [&str; 2] = ["input-method", "run"];
 
 #[derive(Clone, Copy, ValueEnum)]
 enum OutputFormat {
@@ -97,6 +109,26 @@ fn run(command: Command) -> Result<()> {
         Command::Correct { file, format, .. } => correct(file.as_deref(), format.into()),
         Command::Readings { file } => list_readings(file.as_deref()),
         Command::Evaluate { files } => evaluate(&files),
-        Command::InputMethod => ortograf_input_method::run(),
+        Command::InputMethod(InputMethodCommand::Install) => {
+            install_input_method(&RUN_INPUT_METHOD)
+        }
+        Command::InputMethod(InputMethodCommand::Run) => ortograf_input_method::run(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_input_method_is_a_command() {
+        let arguments = ["ortograf"].into_iter().chain(RUN_INPUT_METHOD);
+
+        let actual = Arguments::try_parse_from(arguments).unwrap().command;
+
+        assert!(matches!(
+            actual,
+            Command::InputMethod(InputMethodCommand::Run)
+        ));
     }
 }

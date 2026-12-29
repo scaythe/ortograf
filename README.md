@@ -127,9 +127,21 @@ The two buttons replace the content of the clipboard.
 
 ## Input method
 
-`ortograf input-method` corrects a text directly in the application where it is
-typed. It suits a sentence better than a long text. It works with IBus, the
-input method framework of GNOME.
+The input method corrects a text directly in the application where it is typed.
+It suits a sentence better than a long text. It works with IBus, the input
+method framework of GNOME.
+
+To install it, run `ortograf input-method install`, log in again, then add
+"ortograf" to the French input sources in the settings of GNOME. To use the
+input method, select "ortograf" among the input sources.
+
+To remove the input method, remove "ortograf" from the input sources, then
+delete the files that the installation wrote:
+
+- `ortograf/ibus/ortograf.xml`, in the data directory of the user, declares the
+  input method to IBus
+- `systemd/user/org.freedesktop.IBus.session.GNOME.service.d/ortograf.conf`, in
+  the configuration directory of the user, makes IBus read the first file
 
 The typed text is underlined until it is inserted, and its correction appears in
 a bubble next to it. Meanwhile:
@@ -148,11 +160,6 @@ PIN.
 
 You can also change the format from the input source menu of GNOME. The format
 goes back to Markdown when IBus restarts.
-
-IBus starts the command itself, as described in a component file that ortograf
-does not install yet. In this file, set the command to `ortograf input-method`,
-with the full path of `ortograf`, and declare an engine named `ortograf` with
-the `default` layout.
 
 ## Settings
 

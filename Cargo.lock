@@ -1014,6 +1014,7 @@ name = "ortograf-input-method"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "dirs",
  "ortograf",
  "xkeysym",
  "zbus",
