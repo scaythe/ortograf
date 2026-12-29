@@ -12,7 +12,7 @@ missing_accents = true
 simplified_by_rules = true
 # You write words as they sound, beyond these rules, as in "mezon" for "maison".
 written_by_sound = true
-# You mix the endings of a verb that sound the same, as in "manjé" for "manger".
+# You mix the endings of a verb that sound the same, as in "mangé" for "manger".
 mixed_verb_endings = true
 
 # Text that replaces each abbreviation. When there are several ones, the sentence

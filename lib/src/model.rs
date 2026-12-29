@@ -16,6 +16,7 @@ use crate::pronunciation::Pronunciation;
 use crate::simplify::SimplifiedForm;
 use crate::statistics::{EntryId, Statistics};
 use crate::tokens::{HYPHEN, tokenize};
+use crate::verb_forms::{VerbForm, find_homophones};
 
 /// A word of the sentences that the lexicon lacks is known from this count on.
 /// Rarer ones are often misspelled.
@@ -36,7 +37,7 @@ const FRENCH_LETTERS: &str = "àâæçéèêëîïôœùûüÿ";
 
 /// Changes with the tables, so that a program does not read the model of another
 /// version.
-const MODEL_VERSION: i32 = 2;
+const MODEL_VERSION: i32 = 3;
 const SCHEMA: &str = "
     CREATE TABLE entries (
         id INTEGER PRIMARY KEY,
@@ -60,6 +61,9 @@ const SCHEMA: &str = "
     ) WITHOUT ROWID;
     CREATE TABLE verb_forms (
         text TEXT, infinitive TEXT, PRIMARY KEY (text, infinitive)
+    ) WITHOUT ROWID;
+    CREATE TABLE verb_homophones (
+        text TEXT, other TEXT, PRIMARY KEY (text, other)
     ) WITHOUT ROWID;
     CREATE TABLE english_words (
         text TEXT PRIMARY KEY, probability REAL NOT NULL
@@ -151,8 +155,8 @@ pub struct LexiconWord {
     pub pronunciations: BTreeSet<Pronunciation>,
     /// The frequency of the word in each of its categories.
     pub categories: BTreeMap<Category, f64>,
-    /// The infinitives of the verbs that the word is a form of.
-    pub infinitives: BTreeSet<String>,
+    /// What the word can be as a verb.
+    pub verb_forms: BTreeSet<VerbForm>,
 }
 
 /// An English word with its number of occurrences in a set of texts.
@@ -188,6 +192,7 @@ pub fn build_model(mut connection: Connection, sources: &ModelSources) -> Result
     insert_expressions(&transaction, lexicon)?;
     insert_pronunciations(&transaction, lexicon)?;
     insert_verb_forms(&transaction, lexicon)?;
+    insert_verb_homophones(&transaction, lexicon)?;
     insert_english_words(&transaction, &sources.english_words)?;
     insert_graphemes(&transaction, &compute_probabilities(&sources.graphemes))?;
     insert_pairs(&transaction, &counts.pairs)?;
@@ -369,11 +374,21 @@ fn insert_pronunciations(connection: &Connection, lexicon: &Lexicon) -> Result<(
 
 fn insert_verb_forms(connection: &Connection, lexicon: &Lexicon) -> Result<()> {
     let mut insertion =
-        connection.prepare("INSERT INTO verb_forms (text, infinitive) VALUES (?, ?)")?;
+        connection.prepare("INSERT OR IGNORE INTO verb_forms (text, infinitive) VALUES (?, ?)")?;
     for (text, word) in lexicon {
-        for infinitive in &word.infinitives {
-            insertion.execute([text, infinitive])?;
+        // A verb can have several moods with the same form.
+        for form in &word.verb_forms {
+            insertion.execute([text, &form.infinitive])?;
         }
+    }
+    Ok(())
+}
+
+fn insert_verb_homophones(connection: &Connection, lexicon: &Lexicon) -> Result<()> {
+    let mut insertion =
+        connection.prepare("INSERT INTO verb_homophones (text, other) VALUES (?, ?)")?;
+    for (text, other) in find_homophones(lexicon) {
+        insertion.execute([text, other])?;
     }
     Ok(())
 }
@@ -460,6 +475,7 @@ pub mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::verb_forms::Mood;
 
     pub fn build(sentences: &[&str], lexicon: &[(&str, f64)]) -> Model {
         build_with_english(sentences, lexicon, &[])
@@ -488,16 +504,20 @@ pub mod tests {
         build_model(Connection::open_in_memory().unwrap(), &sources).unwrap()
     }
 
-    /// Builds a model from words and the infinitive of each one.
+    /// Builds a model from verbs and the infinitive of each one.
     pub fn build_with_verbs(verbs: &[(&str, &str)]) -> Model {
         let sources = ModelSources {
             sentences: vec!["Oui.".to_owned()],
             lexicon: verbs
                 .iter()
                 .map(|(word, infinitive)| {
-                    let infinitives = [infinitive.to_string()].into();
+                    let form = VerbForm {
+                        infinitive: infinitive.to_string(),
+                        mood: Mood::Conjugated,
+                        phonemes: String::new(),
+                    };
                     let word_data = LexiconWord {
-                        infinitives,
+                        verb_forms: [form].into(),
                         ..build_word(1.0)
                     };
                     (word.to_string(), word_data)

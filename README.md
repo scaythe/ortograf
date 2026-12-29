@@ -187,7 +187,9 @@ correction then takes what you typed as intended.
 - `written_by_sound`: you write words as they sound, beyond these rules, as in
   "mezon" for "maison"
 - `mixed_verb_endings`: you mix the endings of a verb that sound the same, as in
-  "manjé" for "manger". When it is `false`, "manjé" always gives "mangé"
+  "mangé" for "manger" or "prit" for "pris". When it is `false`, the correction
+  keeps the typed ending. Whatever the value of this option, the correction does
+  not fix agreement errors, so "mangé" never gives "mangée"
 
 A correction that involves two of these ways of typing needs both options to be
 `true`. For example, "manger" for "manjé" needs `written_by_sound` and
@@ -208,8 +210,9 @@ of a word. The correction then uses the rest of the sentence to choose one.
 3. An expression of the lexicon typed as separate words, such as "sine qua non",
    is corrected as a whole
 4. A known word with a capital inside a sentence stays as it is, because it can
-   be a name. A known word typed with diacritics keeps them, but it can get
-   others, such as "désolé" for "désole"
+   be a name. A known word typed with diacritics keeps them, except in the
+   ending of a verb, which step 7 can replace. The word can also get more
+   diacritics, such as "désolé" for "désole"
 5. For each other word, the model lists the readings with the same simplified
    spelling. A reading is a word, several words joined by a hyphen, or a word
    after an elided one such as "l'". For an unknown word, the model also guesses
@@ -241,6 +244,9 @@ of a word. The correction then uses the rest of the sentence to choose one.
    as "salle" for "sale", than for a word with other accents, such as "passé"
    for "passe". It must also be greater when the typed word already has
    diacritics, as "désole" does
+
+   A typed form of a verb can also be replaced by another one that sounds the
+   same, if it is much more probable: "il va mangé" gives "il va manger"
 8. The first word of each sentence and of each paragraph gets a capital. After a
    line that ends with a comma or a colon, such as the greeting of a letter, the
    first word stays as it is. So does the first word of a list item or of a

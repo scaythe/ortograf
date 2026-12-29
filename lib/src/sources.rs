@@ -1,5 +1,6 @@
 //! Downloads the public data that the model is built from.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use crate::documentation::{convert_asciidoc, extract_sentences};
 use crate::graphemes::{Grapheme, split_graphemes};
 use crate::model::{EnglishWord, Lexicon, LexiconWord, ModelSources};
 use crate::pronunciation::Pronunciation;
+use crate::verb_forms::{Mood, VerbForm};
 
 const LEXICON_URL: &str = "https://www.lexique.org/databases/Lexique383/Lexique383.tsv";
 const WORD_COLUMN: &str = "ortho";
@@ -240,7 +242,7 @@ fn parse_lexicon(mut content: impl BufRead) -> Result<Lexicon> {
         let word = lexicon.entry(text).or_default();
         word.frequency += described.frequency;
         word.pronunciations.extend(described.pronunciations);
-        word.infinitives.extend(described.infinitives);
+        word.verb_forms.extend(described.verb_forms);
         for (category, frequency) in described.categories {
             *word.categories.entry(category).or_default() += frequency;
         }
@@ -277,7 +279,7 @@ impl LexiconColumns {
     }
 
     /// Returns the word of a line, with its pronunciation, its category, its
-    /// infinitive, and its frequency in films and in books together.
+    /// forms as a verb, and its frequency in films and in books together.
     fn read_line(&self, line: &str) -> Result<(String, LexiconWord)> {
         let films_frequency: f64 = read_field(line, self.films_frequency)?.parse()?;
         let books_frequency: f64 = read_field(line, self.books_frequency)?.parse()?;
@@ -287,15 +289,26 @@ impl LexiconColumns {
             frequency,
             pronunciations: [Pronunciation::from_lexique(phonemes)].into(),
             categories: [(self.read_category(line)?, frequency)].into(),
-            infinitives: self.read_infinitive(line)?.into_iter().collect(),
+            verb_forms: self.read_verb_forms(line)?,
         };
         Ok((join_ligature(read_field(line, self.word)?), word))
     }
 
-    fn read_infinitive(&self, line: &str) -> Result<Option<String>> {
-        let is_verb = VERB_PARTS_OF_SPEECH.contains(&read_field(line, self.part_of_speech)?);
-        let lemma = join_ligature(read_field(line, self.lemma)?);
-        Ok(is_verb.then_some(lemma))
+    fn read_verb_forms(&self, line: &str) -> Result<BTreeSet<VerbForm>> {
+        if !VERB_PARTS_OF_SPEECH.contains(&read_field(line, self.part_of_speech)?) {
+            return Ok(BTreeSet::new());
+        }
+        let infinitive = join_ligature(read_field(line, self.lemma)?);
+        let phonemes = read_field(line, self.phonemes)?;
+        let forms = read_field(line, self.verb_forms)?.split(';');
+        Ok(forms
+            .filter(|form| !form.is_empty())
+            .map(|form| VerbForm {
+                infinitive: infinitive.clone(),
+                mood: Mood::from_lexique(form),
+                phonemes: phonemes.to_owned(),
+            })
+            .collect())
     }
 
     fn read_category(&self, line: &str) -> Result<Category> {
@@ -397,7 +410,12 @@ mod tests {
                 (Category::from_lexique("VER", "", "", "ind:pas:1s;"), 0.5),
             ]
             .into(),
-            infinitives: ["plaire".to_owned()].into(),
+            verb_forms: [VerbForm {
+                infinitive: "plaire".to_owned(),
+                mood: Mood::Conjugated,
+                phonemes: "ply".to_owned(),
+            }]
+            .into(),
         };
         assert_eq!(actual, Lexicon::from([("plus".to_owned(), expected)]));
     }

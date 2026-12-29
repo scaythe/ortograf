@@ -1,7 +1,7 @@
 //! Lists the possible readings of each token of a text. The result only depends
 //! on the text, on the model and on the settings.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use anyhow::Result;
 
@@ -17,7 +17,7 @@ use crate::simplify::{
 };
 use crate::spelling::find_by_spelling;
 use crate::tokens::{APOSTROPHES, HYPHEN, Token, TokenKind, tokenize};
-use crate::verb_forms::find_texts_with_other_ending;
+use crate::verb_forms::{find_ending, find_texts_with_other_ending};
 use crate::words::{capitalize, copy_style, normalize_word};
 
 /// The elided words that can come before a noun.
@@ -33,6 +33,9 @@ const SOUND_ALONE_PROBABILITY: f64 = 1.0;
 /// simplified spelling of another word. "meson" gives "maison" only when it is
 /// much more probable than "méson" in the sentence.
 const SOUND_BESIDES_SPELLING_PROBABILITY: f64 = 1e-4;
+/// The probability that a form of a verb is typed in place of another one that
+/// sounds the same.
+const MIXED_ENDING_PROBABILITY: f64 = 0.02;
 
 /// A token with its readings. There is at least one, and a single one is
 /// certain.
@@ -266,6 +269,16 @@ impl ReadingFinder<'_> {
         if can_be_name(sentence, index) {
             return Ok(vec![self.write_typed_word(typed)?]);
         }
+        let mut readings = self.read_known_word(typed)?;
+        for homophone in self.read_verb_homophones(typed)? {
+            if readings.iter().all(|found| found.text != homophone.text) {
+                readings.push(homophone);
+            }
+        }
+        Ok(readings)
+    }
+
+    fn read_known_word(&self, typed: &str) -> Result<Vec<Reading>> {
         if has_diacritics(typed) {
             return self.read_accented_word(typed);
         }
@@ -300,6 +313,38 @@ impl ReadingFinder<'_> {
             self.write_reading(typed, text, origin)
         };
         let texts = self.find_possible_spellings(typed)?;
+        texts.iter().map(read).collect()
+    }
+
+    /// Reads a form of a verb as the others that sound the same, as "mangé" for
+    /// "manger".
+    fn read_verb_homophones(&self, typed: &str) -> Result<Vec<Reading>> {
+        let homophones = self.find_verb_homophones(typed, &[normalize_word(typed)])?;
+        self.read_mixed_endings(typed, &homophones)
+    }
+
+    /// Returns the forms of verbs that sound the same as one of these texts, when
+    /// the typed word has the ending that they replace. There are none if the
+    /// settings exclude the mixed endings.
+    fn find_verb_homophones(&self, typed: &str, texts: &[String]) -> Result<Vec<String>> {
+        if !self.settings.possible_deviations().mixed_verb_endings {
+            return Ok(vec![]);
+        }
+        let typed = normalize_word(typed);
+        let mut found = BTreeSet::new();
+        for text in texts {
+            let homophones = self.dictionary.find_verb_homophones(text)?;
+            let replaces_ending = |other: &String| typed.ends_with(find_ending(text, other));
+            found.extend(homophones.into_iter().filter(replaces_ending));
+        }
+        found.retain(|homophone| !texts.contains(homophone));
+        Ok(found.into_iter().collect())
+    }
+
+    fn read_mixed_endings(&self, typed: &str, texts: &[String]) -> Result<Vec<Reading>> {
+        let probability = MIXED_ENDING_PROBABILITY;
+        let read =
+            |text: &String| self.write_reading(typed, text, Origin::VerbForm { probability });
         texts.iter().map(read).collect()
     }
 
@@ -440,8 +485,11 @@ impl ReadingFinder<'_> {
             // than "pomme", such as "paume".
             return Ok(vec![]);
         }
+        let homophones = self.find_verb_homophones(typed, &texts)?;
         let mut readings = self.read_texts(typed, &texts)?;
-        readings.extend(self.read_by_pronunciation_besides(typed, &texts)?);
+        readings.extend(self.read_mixed_endings(typed, &homophones)?);
+        let found_texts = [texts, homophones].concat();
+        readings.extend(self.read_by_pronunciation_besides(typed, &found_texts)?);
         Ok(readings)
     }
 
@@ -481,17 +529,18 @@ impl ReadingFinder<'_> {
     }
 
     /// Returns the readings by sound of a word that also has the simplified
-    /// spelling of some texts.
+    /// spelling of others, without the texts already found.
     fn read_by_pronunciation_besides(
         &self,
         typed: &str,
-        spellings: &[String],
+        found_texts: &[String],
     ) -> Result<Vec<Reading>> {
-        let similar_texts = self.find_similar_texts(typed)?;
+        let mut similar_texts = self.find_similar_texts(typed)?;
+        similar_texts.retain(|similar| !found_texts.contains(&similar.text));
         self.read_similar_texts(
             typed,
             &similar_texts,
-            spellings,
+            found_texts,
             SOUND_BESIDES_SPELLING_PROBABILITY,
         )
     }
@@ -504,20 +553,19 @@ impl ReadingFinder<'_> {
     }
 
     /// Reads the typed word as each of the texts that sound like it. The other
-    /// possible texts, found by its spelling, can be forms of the same verbs.
-    /// `sound_probability` is the probability that the word is written as it
-    /// sounds.
+    /// texts already found can be forms of the same verbs. `sound_probability` is
+    /// the probability that the word is written as it sounds.
     fn read_similar_texts(
         &self,
         typed: &str,
         similar_texts: &[SimilarText],
-        spellings: &[String],
+        found_texts: &[String],
         sound_probability: f64,
     ) -> Result<Vec<Reading>> {
         let texts: Vec<_> = similar_texts
             .iter()
             .map(|similar| similar.text.as_str())
-            .chain(spellings.iter().map(String::as_str))
+            .chain(found_texts.iter().map(String::as_str))
             .collect();
         let texts_with_other_ending = find_texts_with_other_ending(typed, &texts, self.dictionary)?;
         let has_other_ending =
@@ -689,6 +737,7 @@ mod tests {
     use crate::model::Model;
     use crate::model::tests::{build, build_with_english};
     use crate::pronunciation::tests::build_with_sounds;
+    use crate::verb_forms::Mood;
 
     #[test]
     fn find_readings_lists_what_each_token_can_stand_for() {
@@ -915,8 +964,8 @@ mod tests {
         let model = build_with_sounds(&[
             ("m-m.an-@.ge-Z.r-R", None),
             ("j-Z.é-e", None),
-            ("m-m.an-@.g-Z.é-e", Some("manger")),
-            ("m-m.an-@.g-Z.er-e", Some("manger")),
+            ("m-m.an-@.g-Z.é-e", Some(("manger", Mood::PastParticiple))),
+            ("m-m.an-@.g-Z.er-e", Some(("manger", Mood::Infinitive))),
         ]);
         let ending = ("manger", Some(Deviation::MixedVerbEndings));
         let sound = ("mangé", Some(Deviation::WrittenBySound));
@@ -969,8 +1018,14 @@ mod tests {
     fn find_readings_compares_the_endings_with_the_known_spellings() {
         let model = build_with_sounds(&[
             ("d-d.e-e.b-b", None),
-            ("d-d.é-e.b-b.u-y.t-t.é-e", Some("débuter")),
-            ("d-d.é-e.b-b.u-y.t-t.er-e", Some("débuter")),
+            (
+                "d-d.é-e.b-b.u-y.t-t.é-e",
+                Some(("débuter", Mood::PastParticiple)),
+            ),
+            (
+                "d-d.é-e.b-b.u-y.t-t.er-e",
+                Some(("débuter", Mood::Infinitive)),
+            ),
         ]);
 
         let readings = find_word_readings("il a debuté", "debuté", &model);
@@ -984,6 +1039,76 @@ mod tests {
             ("débuter", Some(Deviation::MixedVerbEndings)),
         ];
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn find_readings_gives_the_other_moods_of_a_known_verb() {
+        let model = build_with_sounds(&[
+            ("m-m.an-@.g-Z.é-e", Some(("manger", Mood::PastParticiple))),
+            ("m-m.an-@.g-Z.er-e", Some(("manger", Mood::Infinitive))),
+        ]);
+        let ending = ("manger", Some(Deviation::MixedVerbEndings));
+        let typed = ("mangé", None);
+
+        for (options, expected) in [
+            ("", vec![typed, ending]),
+            ("written_by_sound = false", vec![typed, ending]),
+            ("mixed_verb_endings = false", vec![typed]),
+        ] {
+            let settings = parse_typing(options);
+
+            let readings = find_possible_readings("mangé", &model, &settings);
+
+            let actual: Vec<_> = readings
+                .iter()
+                .map(|r| (&r.text[..], r.deviation))
+                .collect();
+            assert_eq!(actual, expected, "{options}");
+        }
+    }
+
+    #[test]
+    fn find_readings_gives_once_a_homophone_with_the_same_spelling() {
+        let model = build_with_sounds(&[
+            (
+                "r-R.e-e.s-s.c-k.a-a.p-p.e-e.s-#",
+                Some(("rescaper", Mood::Conjugated)),
+            ),
+            (
+                "r-R.e-e.s-s.c-k.a-a.p-p.é-e.s-#",
+                Some(("rescaper", Mood::PastParticiple)),
+            ),
+        ]);
+
+        let readings = find_word_readings("rescapes", "rescapes", &model);
+
+        let actual: Vec<_> = readings.iter().map(|reading| &reading.text).collect();
+        assert_eq!(actual, ["rescapes", "rescapés"]);
+    }
+
+    #[test]
+    fn find_readings_only_mixes_an_ending_that_is_typed() {
+        let model = build_with_sounds(&[
+            (
+                "d-d.é-e.b-b.u-y.t-t.é-e",
+                Some(("débuter", Mood::PastParticiple)),
+            ),
+            (
+                "d-d.é-e.b-b.u-y.t-t.er-e",
+                Some(("débuter", Mood::Infinitive)),
+            ),
+        ]);
+        let settings = parse_typing("written_by_sound = false");
+
+        for (typed, expected) in [
+            ("debuté", vec!["débuté", "débuter"]),
+            ("debute", vec!["débuté"]),
+        ] {
+            let readings = find_possible_readings(typed, &model, &settings);
+
+            let actual: Vec<_> = readings.iter().map(|reading| &reading.text).collect();
+            assert_eq!(actual, expected, "{typed}");
+        }
     }
 
     #[test]

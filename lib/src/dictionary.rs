@@ -75,6 +75,15 @@ impl<'a> Dictionary<'a> {
         )
     }
 
+    /// Returns the other forms of the same verb that sound like this one, but that
+    /// are not only another agreement of it.
+    pub fn find_verb_homophones(&self, word: &str) -> Result<Vec<String>> {
+        self.find_texts(
+            "SELECT other AS text FROM verb_homophones WHERE text = ? ORDER BY other",
+            word,
+        )
+    }
+
     /// Returns the probability of a word in English texts, if it is known there.
     pub fn find_english_probability(&self, word: &str) -> Result<Option<f64>> {
         let mut query = self

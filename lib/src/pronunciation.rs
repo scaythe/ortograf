@@ -110,6 +110,7 @@ pub mod tests {
     use super::*;
     use crate::graphemes::{Grapheme, MIN_GRAPHEME_COUNT, split_graphemes};
     use crate::model::{LexiconWord, Model, ModelSources, build_model};
+    use crate::verb_forms::{Mood, VerbForm};
 
     #[test]
     fn find_by_pronunciation_returns_the_words_that_a_simplified_one_stands_for() {
@@ -136,12 +137,12 @@ pub mod tests {
     }
 
     /// Builds a model from words written with the graphemes of Lexique-Infra. Each
-    /// verb comes with its infinitive.
-    pub fn build_with_sounds(words: &[(&str, Option<&str>)]) -> Model {
+    /// verb comes with its infinitive and its mood.
+    pub fn build_with_sounds(words: &[(&str, Option<(&str, Mood)>)]) -> Model {
         let split = |association: &str| split_graphemes(association).unwrap();
         let lexicon = words
             .iter()
-            .map(|(association, infinitive)| build_word(&split(association), *infinitive))
+            .map(|(association, form)| build_word(&split(association), *form))
             .collect();
         let graphemes: Vec<_> = words
             .iter()
@@ -157,7 +158,12 @@ pub mod tests {
         build_model(Connection::open_in_memory().unwrap(), &sources).unwrap()
     }
 
-    fn build_word(graphemes: &[Grapheme], infinitive: Option<&str>) -> (String, LexiconWord) {
+    fn build_word(graphemes: &[Grapheme], form: Option<(&str, Mood)>) -> (String, LexiconWord) {
+        let form = form.map(|(infinitive, mood)| VerbForm {
+            infinitive: infinitive.to_owned(),
+            mood,
+            phonemes: graphemes.iter().map(|g| g.sounds.as_str()).collect(),
+        });
         let letters = graphemes.iter().map(|grapheme| grapheme.letters.as_str());
         let sounds: String = graphemes
             .iter()
@@ -166,7 +172,7 @@ pub mod tests {
         let word = LexiconWord {
             frequency: 1.0,
             pronunciations: [Pronunciation::from_lexique(&sounds)].into(),
-            infinitives: infinitive.map(str::to_owned).into_iter().collect(),
+            verb_forms: form.into_iter().collect(),
             ..LexiconWord::default()
         };
         (letters.collect(), word)
