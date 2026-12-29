@@ -1,4 +1,5 @@
-//! The settings of the user: their own words and their abbreviations.
+//! The settings of the user: their own words, their abbreviations and how they
+//! type.
 
 use std::collections::HashMap;
 use std::fs;
@@ -8,6 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
+use crate::deviations::PossibleDeviations;
 use crate::simplify::SimplifiedForm;
 use crate::words::normalize_word;
 
@@ -17,6 +19,7 @@ use crate::words::normalize_word;
 struct SettingsFile {
     words: Vec<String>,
     abbreviations: HashMap<String, Expansion>,
+    typing: PossibleDeviations,
 }
 
 /// What an abbreviation stands for, as the settings file writes it.
@@ -32,6 +35,7 @@ pub struct Settings {
     words: HashMap<String, String>,
     words_by_form: HashMap<SimplifiedForm, String>,
     abbreviations: HashMap<String, Vec<String>>,
+    possible_deviations: PossibleDeviations,
 }
 
 impl Settings {
@@ -62,6 +66,7 @@ impl Settings {
                 .into_iter()
                 .map(parse_abbreviation)
                 .collect::<Result<_>>()?,
+            possible_deviations: file.typing,
         })
     }
 
@@ -73,6 +78,10 @@ impl Settings {
 
     pub fn find_word_by_form(&self, form: &SimplifiedForm) -> Option<&str> {
         self.words_by_form.get(form).map(String::as_str)
+    }
+
+    pub fn possible_deviations(&self) -> &PossibleDeviations {
+        &self.possible_deviations
     }
 
     /// Returns the texts that an abbreviation can stand for. There is at least
@@ -110,12 +119,25 @@ mod tests {
 
     #[test]
     fn parse_rejects_an_unknown_key() {
-        assert!(Settings::parse("word = []").is_err());
+        for content in ["word = []", "[typing]\nsound = false"] {
+            assert!(Settings::parse(content).is_err(), "{content}");
+        }
     }
 
     #[test]
     fn parse_rejects_an_abbreviation_without_text() {
         assert!(Settings::parse("[abbreviations]\ndl = []").is_err());
+    }
+
+    #[test]
+    fn parse_only_excludes_the_given_deviations() {
+        let settings = Settings::parse("[typing]\nwritten_by_sound = false").unwrap();
+
+        let possible = settings.possible_deviations();
+        assert!(!possible.written_by_sound);
+        assert!(possible.missing_accents);
+        assert!(possible.simplified_by_rules);
+        assert!(possible.mixed_verb_endings);
     }
 
     #[test]

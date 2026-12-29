@@ -19,8 +19,11 @@ use crate::pronunciation::Pronunciation;
 
 const LEXICON_URL: &str = "https://www.lexique.org/databases/Lexique383/Lexique383.tsv";
 const WORD_COLUMN: &str = "ortho";
+const LEMMA_COLUMN: &str = "lemme";
 const PHONEMES_COLUMN: &str = "phon";
 const PART_OF_SPEECH_COLUMN: &str = "cgram";
+/// The parts of speech whose lemma is an infinitive.
+const VERB_PARTS_OF_SPEECH: [&str; 2] = ["VER", "AUX"];
 const GENDER_COLUMN: &str = "genre";
 const NUMBER_COLUMN: &str = "nombre";
 const VERB_FORMS_COLUMN: &str = "infover";
@@ -237,6 +240,7 @@ fn parse_lexicon(mut content: impl BufRead) -> Result<Lexicon> {
         let word = lexicon.entry(text).or_default();
         word.frequency += described.frequency;
         word.pronunciations.extend(described.pronunciations);
+        word.infinitives.extend(described.infinitives);
         for (category, frequency) in described.categories {
             *word.categories.entry(category).or_default() += frequency;
         }
@@ -247,6 +251,7 @@ fn parse_lexicon(mut content: impl BufRead) -> Result<Lexicon> {
 /// The positions of the columns of the lexicon.
 struct LexiconColumns {
     word: usize,
+    lemma: usize,
     phonemes: usize,
     part_of_speech: usize,
     gender: usize,
@@ -260,6 +265,7 @@ impl LexiconColumns {
     fn find(header: &str) -> Result<Self> {
         Ok(Self {
             word: find_column(header, WORD_COLUMN)?,
+            lemma: find_column(header, LEMMA_COLUMN)?,
             phonemes: find_column(header, PHONEMES_COLUMN)?,
             part_of_speech: find_column(header, PART_OF_SPEECH_COLUMN)?,
             gender: find_column(header, GENDER_COLUMN)?,
@@ -270,8 +276,8 @@ impl LexiconColumns {
         })
     }
 
-    /// Returns the word of a line, with its pronunciation, its category, and its
-    /// frequency in films and in books together.
+    /// Returns the word of a line, with its pronunciation, its category, its
+    /// infinitive, and its frequency in films and in books together.
     fn read_line(&self, line: &str) -> Result<(String, LexiconWord)> {
         let films_frequency: f64 = read_field(line, self.films_frequency)?.parse()?;
         let books_frequency: f64 = read_field(line, self.books_frequency)?.parse()?;
@@ -281,8 +287,15 @@ impl LexiconColumns {
             frequency,
             pronunciations: [Pronunciation::from_lexique(phonemes)].into(),
             categories: [(self.read_category(line)?, frequency)].into(),
+            infinitives: self.read_infinitive(line)?.into_iter().collect(),
         };
         Ok((join_ligature(read_field(line, self.word)?), word))
+    }
+
+    fn read_infinitive(&self, line: &str) -> Result<Option<String>> {
+        let is_verb = VERB_PARTS_OF_SPEECH.contains(&read_field(line, self.part_of_speech)?);
+        let lemma = join_ligature(read_field(line, self.lemma)?);
+        Ok(is_verb.then_some(lemma))
     }
 
     fn read_category(&self, line: &str) -> Result<Category> {
@@ -367,21 +380,24 @@ mod tests {
 
     #[test]
     fn parse_lexicon_joins_the_lines_of_a_word() {
-        let content = "ortho\tphon\tcgram\tgenre\tnombre\tfreqfilms2\tfreqlivres\tinfover\n\
-             plus\tply\tADV\t\t\t1\t2\t\n\
-             plus\tplys\tNOM\tm\ts\t3\t4.5\t\n\
-             plus\tplys\tADV\t\t\t1\t0\t\n";
+        let content = "ortho\tphon\tlemme\tcgram\tgenre\tnombre\tfreqfilms2\tfreqlivres\tinfover\n\
+             plus\tply\tplus\tADV\t\t\t1\t2\t\n\
+             plus\tplys\tplus\tNOM\tm\ts\t3\t4.5\t\n\
+             plus\tplys\tplus\tADV\t\t\t1\t0\t\n\
+             plus\tply\tplaire\tVER\t\t\t0\t0.5\tind:pas:1s;\n";
 
         let actual = parse_lexicon(content.as_bytes()).unwrap();
 
         let expected = LexiconWord {
-            frequency: 11.5,
+            frequency: 12.0,
             pronunciations: ["ply", "plys"].map(Pronunciation::from_lexique).into(),
             categories: [
                 (Category::from_lexique("ADV", "", "", ""), 4.0),
                 (Category::from_lexique("NOM", "m", "s", ""), 7.5),
+                (Category::from_lexique("VER", "", "", "ind:pas:1s;"), 0.5),
             ]
             .into(),
+            infinitives: ["plaire".to_owned()].into(),
         };
         assert_eq!(actual, Lexicon::from([("plus".to_owned(), expected)]));
     }

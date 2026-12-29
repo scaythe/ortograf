@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::deviations::Deviation;
 use crate::elision::ELIDED_WORDS;
 use crate::words::normalize_word;
 
@@ -114,6 +115,10 @@ impl<'a> Token<'a> {
 pub struct CorrectedToken<'a> {
     pub token: Token<'a>,
     pub text: String,
+    /// What the typed word changed in this text. `None` when the text is not a
+    /// correction of its spelling, such as the typed word itself or the text of an
+    /// abbreviation.
+    pub deviation: Option<Deviation>,
 }
 
 /// Splits a text into tokens. Their texts, joined, give the whole text back.
@@ -298,6 +303,7 @@ pub fn keep_text(token: Token) -> CorrectedToken {
     CorrectedToken {
         token,
         text: token.text.to_owned(),
+        deviation: None,
     }
 }
 

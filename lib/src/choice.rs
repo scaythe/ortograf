@@ -94,9 +94,13 @@ fn write_choices<'a>(sentence: &[TokenReadings<'a>], best: &Sequence) -> Vec<Cor
     sentence
         .iter()
         .zip(&best.choices)
-        .map(|(token_readings, choice)| CorrectedToken {
-            token: token_readings.token,
-            text: token_readings.readings[*choice].text.clone(),
+        .map(|(token_readings, choice)| {
+            let reading = &token_readings.readings[*choice];
+            CorrectedToken {
+                token: token_readings.token,
+                text: reading.text.clone(),
+                deviation: reading.deviation,
+            }
         })
         .collect()
 }

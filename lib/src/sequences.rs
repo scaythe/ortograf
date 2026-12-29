@@ -136,7 +136,9 @@ fn weigh_origin(origin: Origin) -> f64 {
         Origin::EnglishHomograph { probability } => {
             (probability / UNKNOWN_WORD_PROBABILITY / ENGLISH_HOMOGRAPH_HANDICAP).ln()
         }
-        Origin::Pronunciation { probability } => (probability / PRONUNCIATION_HANDICAP).ln(),
+        Origin::Pronunciation { probability } | Origin::VerbForm { probability } => {
+            (probability / PRONUNCIATION_HANDICAP).ln()
+        }
     }
 }
 

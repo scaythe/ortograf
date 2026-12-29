@@ -83,6 +83,17 @@ pub fn lacks_only_marks(typed: &str, text: &str) -> bool {
     added.all(|c| is_combining_mark(*c)) && typed.next().is_none()
 }
 
+/// Tells whether two texts only differ by their diacritics, their apostrophes and
+/// their hyphens.
+pub fn has_same_letters(text: &str, other: &str) -> bool {
+    let list_letters = |text: &str| {
+        let mut letters = split_diacritics(text);
+        letters.retain(|c| !is_combining_mark(*c));
+        letters
+    };
+    list_letters(text) == list_letters(other)
+}
+
 /// Tells whether a typed word only lacks the diacritics of a single word, as
 /// "sale" does for "salé", but not "lame" for "l'âme".
 pub fn lacks_only_diacritics(typed: &str, text: &str) -> bool {
@@ -269,6 +280,19 @@ mod tests {
 
         for (typed, text, expected) in cases {
             assert_eq!(lacks_only_marks(typed, text), expected, "{typed} {text}");
+        }
+    }
+
+    #[test]
+    fn has_same_letters_ignores_the_marks() {
+        for (text, other, expected) in [
+            ("sale", "salé", true),
+            ("régles", "Règles", true),
+            ("lame", "l'âme", true),
+            ("oeuvre", "œuvre", true),
+            ("sale", "salle", false),
+        ] {
+            assert_eq!(has_same_letters(text, other), expected, "{text} {other}");
         }
     }
 

@@ -104,7 +104,7 @@ fn has_more_letters(word: &str, other: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use rusqlite::Connection;
 
     use super::*;
@@ -113,11 +113,11 @@ mod tests {
 
     #[test]
     fn find_by_pronunciation_returns_the_words_that_a_simplified_one_stands_for() {
-        let model = build(&[
-            "o-O.r-R.ch-k.e-E.s-s.t-t.r-R.e-#",
-            "k-k.a-a.k-k.i-i",
-            "v-v.a-a.l-l.i-i.d-d.a-a.t-s.i-j.on-§",
-            "l-l.a-a.s-#",
+        let model = build_with_sounds(&[
+            ("o-O.r-R.ch-k.e-E.s-s.t-t.r-R.e-#", None),
+            ("k-k.a-a.k-k.i-i", None),
+            ("v-v.a-a.l-l.i-i.d-d.a-a.t-s.i-j.on-§", None),
+            ("l-l.a-a.s-#", None),
         ]);
         let cases: [(&str, &[&str]); 4] = [
             ("orkestre", &["orchestre"]),
@@ -135,23 +135,29 @@ mod tests {
         }
     }
 
-    /// Builds a model from words written with the graphemes of Lexique-Infra.
-    fn build(associations: &[&str]) -> Model {
-        let words: Vec<Vec<Grapheme>> = associations
+    /// Builds a model from words written with the graphemes of Lexique-Infra. Each
+    /// verb comes with its infinitive.
+    pub fn build_with_sounds(words: &[(&str, Option<&str>)]) -> Model {
+        let split = |association: &str| split_graphemes(association).unwrap();
+        let lexicon = words
             .iter()
-            .map(|association| split_graphemes(association).unwrap())
+            .map(|(association, infinitive)| build_word(&split(association), *infinitive))
+            .collect();
+        let graphemes: Vec<_> = words
+            .iter()
+            .map(|(association, _)| split(association))
             .collect();
         let sources = ModelSources {
             sentences: vec!["Oui.".to_owned()],
-            lexicon: words.iter().map(|word| build_word(word)).collect(),
+            lexicon,
             // The model leaves out the words with a rare grapheme.
-            graphemes: vec![words; MIN_GRAPHEME_COUNT].concat(),
+            graphemes: vec![graphemes; MIN_GRAPHEME_COUNT].concat(),
             ..ModelSources::default()
         };
         build_model(Connection::open_in_memory().unwrap(), &sources).unwrap()
     }
 
-    fn build_word(graphemes: &[Grapheme]) -> (String, LexiconWord) {
+    fn build_word(graphemes: &[Grapheme], infinitive: Option<&str>) -> (String, LexiconWord) {
         let letters = graphemes.iter().map(|grapheme| grapheme.letters.as_str());
         let sounds: String = graphemes
             .iter()
@@ -160,6 +166,7 @@ mod tests {
         let word = LexiconWord {
             frequency: 1.0,
             pronunciations: [Pronunciation::from_lexique(&sounds)].into(),
+            infinitives: infinitive.map(str::to_owned).into_iter().collect(),
             ..LexiconWord::default()
         };
         (letters.collect(), word)

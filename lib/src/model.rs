@@ -36,7 +36,7 @@ const FRENCH_LETTERS: &str = "àâæçéèêëîïôœùûüÿ";
 
 /// Changes with the tables, so that a program does not read the model of another
 /// version.
-const MODEL_VERSION: i32 = 1;
+const MODEL_VERSION: i32 = 2;
 const SCHEMA: &str = "
     CREATE TABLE entries (
         id INTEGER PRIMARY KEY,
@@ -57,6 +57,9 @@ const SCHEMA: &str = "
     ) WITHOUT ROWID;
     CREATE TABLE pronunciations (
         pronunciation TEXT, text TEXT, PRIMARY KEY (pronunciation, text)
+    ) WITHOUT ROWID;
+    CREATE TABLE verb_forms (
+        text TEXT, infinitive TEXT, PRIMARY KEY (text, infinitive)
     ) WITHOUT ROWID;
     CREATE TABLE english_words (
         text TEXT PRIMARY KEY, probability REAL NOT NULL
@@ -148,6 +151,8 @@ pub struct LexiconWord {
     pub pronunciations: BTreeSet<Pronunciation>,
     /// The frequency of the word in each of its categories.
     pub categories: BTreeMap<Category, f64>,
+    /// The infinitives of the verbs that the word is a form of.
+    pub infinitives: BTreeSet<String>,
 }
 
 /// An English word with its number of occurrences in a set of texts.
@@ -182,6 +187,7 @@ pub fn build_model(mut connection: Connection, sources: &ModelSources) -> Result
     insert_compounds(&transaction, &counts.compounds, lexicon)?;
     insert_expressions(&transaction, lexicon)?;
     insert_pronunciations(&transaction, lexicon)?;
+    insert_verb_forms(&transaction, lexicon)?;
     insert_english_words(&transaction, &sources.english_words)?;
     insert_graphemes(&transaction, &compute_probabilities(&sources.graphemes))?;
     insert_pairs(&transaction, &counts.pairs)?;
@@ -361,6 +367,17 @@ fn insert_pronunciations(connection: &Connection, lexicon: &Lexicon) -> Result<(
     Ok(())
 }
 
+fn insert_verb_forms(connection: &Connection, lexicon: &Lexicon) -> Result<()> {
+    let mut insertion =
+        connection.prepare("INSERT INTO verb_forms (text, infinitive) VALUES (?, ?)")?;
+    for (text, word) in lexicon {
+        for infinitive in &word.infinitives {
+            insertion.execute([text, infinitive])?;
+        }
+    }
+    Ok(())
+}
+
 fn insert_english_words(connection: &Connection, words: &[EnglishWord]) -> Result<()> {
     let total: u64 = words.iter().map(|word| word.count).sum();
     let mut insertion =
@@ -464,6 +481,26 @@ pub mod tests {
                 .map(|(text, count)| EnglishWord {
                     text: text.to_string(),
                     count: *count,
+                })
+                .collect(),
+            ..ModelSources::default()
+        };
+        build_model(Connection::open_in_memory().unwrap(), &sources).unwrap()
+    }
+
+    /// Builds a model from words and the infinitive of each one.
+    pub fn build_with_verbs(verbs: &[(&str, &str)]) -> Model {
+        let sources = ModelSources {
+            sentences: vec!["Oui.".to_owned()],
+            lexicon: verbs
+                .iter()
+                .map(|(word, infinitive)| {
+                    let infinitives = [infinitive.to_string()].into();
+                    let word_data = LexiconWord {
+                        infinitives,
+                        ..build_word(1.0)
+                    };
+                    (word.to_string(), word_data)
                 })
                 .collect(),
             ..ModelSources::default()

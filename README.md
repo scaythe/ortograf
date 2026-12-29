@@ -87,10 +87,13 @@ To compile the `ortograf` command instead, install the tools of `mise.toml` with
     `html`, or `text`, which removes the marks of the marked words and leaves
     any other Markdown as it is
   - `--changes` also lists the changed words on the standard error, then the
-    doubtful ones. Each doubtful word is shown after a `?`, between brackets in
-    the text around it. The possible words follow, the most probable first, and
-    the result uses the first one. The percentage of a word is its probability
-    among all the possible ones, and `(typed)` marks the typed word
+    doubtful ones. When a word is changed because of the way it was typed, the
+    name of the matching `[typing]` option follows it, such as
+    `missing_accents`. No option name is shown for a new capital or for the text
+    of an abbreviation. Each doubtful word is shown after a `?`, between
+    brackets in the text around it. The possible words follow, the most probable
+    first, and the result uses the first one. The percentage of a word is its
+    probability among all the possible ones, and `(typed)` marks the typed word
 - `ortograf readings [FILE]` lists the possible readings of each part of a text,
   without choosing between them. The output has one JSON object per line, for
   use by other programs
@@ -164,8 +167,31 @@ goes back to Markdown when IBus restarts.
 ## Settings
 
 `ortograf/config.toml`, in the configuration directory of the user, `~/.config`
-by default on Linux, holds the words and the abbreviations of the user. This
-file is optional, and `config.example.toml` is an example of it.
+by default on Linux, holds the words and the abbreviations of the user, and a
+description of how they type. This file is optional, and `config.example.toml`
+is an example of it.
+
+The `[typing]` section describes how you type, on purpose or by mistake. Each
+option is `true` by default. Set it to `false` when you never type this way: the
+correction then takes what you typed as intended.
+
+- `missing_accents`: you leave out accents, as in "cote" for "côté". When it is
+  `false`, the correction only adds the accents that leave no choice: "deja"
+  gives "déjà", "debute" gives "débute", and "regles" stays as it is, because it
+  can be "règles" or "réglés"
+- `simplified_by_rules`: you use the rules of the
+  [simplified spelling](#simplified-spelling), as in "pome" for "pomme". This
+  option does not include the rule that removes the diacritics, which
+  `missing_accents` covers
+- `written_by_sound`: you write words as they sound, beyond these rules, as in
+  "mezon" for "maison"
+- `mixed_verb_endings`: you mix the endings of a verb that sound the same, as in
+  "manjé" for "manger". When it is `false`, "manjé" always gives "mangé"
+
+A correction that involves two of these ways of typing needs both options to be
+`true`. For example, "manger" for "manjé" needs `written_by_sound` and
+`mixed_verb_endings`. The words and the abbreviations of the settings do not
+depend on these options.
 
 An abbreviation can stand for several texts, such as the singular and the plural
 of a word. The correction then uses the rest of the sentence to choose one.

@@ -5,16 +5,19 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 
+use crate::deviations::Deviation;
 use crate::dictionary::Dictionary;
 use crate::elision::{elide_before, strip_elided};
 use crate::pronouncer::Pronouncer;
 use crate::pronunciation::{SimilarText, find_by_pronunciation};
 use crate::settings::Settings;
 use crate::simplify::{
-    SimplifiedForm, has_diacritics, lacks_only_diacritics, lacks_only_marks, lacks_typed_diacritics,
+    SimplifiedForm, has_diacritics, has_same_letters, lacks_only_diacritics, lacks_only_marks,
+    lacks_typed_diacritics,
 };
 use crate::spelling::find_by_spelling;
 use crate::tokens::{APOSTROPHES, HYPHEN, Token, TokenKind, tokenize};
+use crate::verb_forms::find_texts_with_other_ending;
 use crate::words::{capitalize, copy_style, normalize_word};
 
 /// The elided words that can come before a noun.
@@ -37,6 +40,9 @@ pub struct Reading {
     pub text: String,
     pub parts: Vec<Part>,
     pub origin: Origin,
+    /// What the typed word changed in this text. `None` when the text is not a
+    /// correction of its spelling.
+    pub deviation: Option<Deviation>,
 }
 
 /// Where a reading comes from.
@@ -61,6 +67,9 @@ pub enum Origin {
     /// A text that sounds like the typed one, with the probability that the typed
     /// one is pronounced so.
     Pronunciation { probability: f64 },
+    /// A text that sounds like the typed one, but that replaces its ending by
+    /// another one of the same verb.
+    VerbForm { probability: f64 },
     /// The typed text, which is an English word, or an elided word before it. The
     /// probability is the one of the word in English texts.
     English { probability: f64 },
@@ -156,10 +165,17 @@ impl ReadingFinder<'_> {
         let form = SimplifiedForm::of_expression(typed.iter().copied());
         let expressions = self.dictionary.find_expressions(&form)?;
         let split = |text: &String| text.split(' ').map(str::to_owned).collect();
-        Ok(expressions
-            .iter()
-            .map(split)
-            .find(|words: &Vec<String>| has_typed_diacritics(typed, words)))
+        Ok(expressions.iter().map(split).find(|words: &Vec<String>| {
+            has_typed_diacritics(typed, words) && self.allows_letters(typed, words)
+        }))
+    }
+
+    /// Tells whether the settings allow the letters of an expression, in place of
+    /// the typed ones.
+    fn allows_letters(&self, typed: &[&str], words: &[String]) -> bool {
+        let mut pairs = typed.iter().zip(words);
+        self.settings.possible_deviations().simplified_by_rules
+            || pairs.all(|(typed, word)| has_same_letters(typed, word))
     }
 
     /// Writes an expression in the place of its tokens, which are words with a
@@ -257,7 +273,7 @@ impl ReadingFinder<'_> {
     fn read_accented_word(&self, typed: &str) -> Result<Vec<Reading>> {
         let mut readings = vec![self.write_typed_word(typed)?];
         let word = normalize_word(typed);
-        for text in find_by_spelling(typed, self.dictionary)? {
+        for text in self.find_possible_spellings(typed)? {
             if text != word && lacks_only_diacritics(typed, &text) {
                 readings.push(self.write_reading(typed, &text, Origin::MoreDiacritics)?);
             }
@@ -276,7 +292,7 @@ impl ReadingFinder<'_> {
             };
             self.write_reading(typed, text, origin)
         };
-        let texts = find_by_spelling(typed, self.dictionary)?;
+        let texts = self.find_possible_spellings(typed)?;
         texts.iter().map(read).collect()
     }
 
@@ -407,23 +423,30 @@ impl ReadingFinder<'_> {
         if can_be_name(sentence, index) {
             return self.read_by_letters(typed);
         }
-        let readings = self.read_by_spelling(typed)?;
-        if readings.is_empty() {
+        let texts = find_by_spelling(typed, self.dictionary)?;
+        if texts.is_empty() {
             return self.read_by_pronunciation(typed);
         }
-        Ok(readings)
-    }
-
-    fn read_by_spelling(&self, typed: &str) -> Result<Vec<Reading>> {
-        self.read_texts(typed, &find_by_spelling(typed, self.dictionary)?)
+        // The filter comes after the search by sound. When it leaves no text, this
+        // search would replace "pome" by a word farther from it, such as "paume".
+        let possible_deviations = self.settings.possible_deviations();
+        self.read_texts(typed, &possible_deviations.filter_spellings(typed, texts))
     }
 
     /// Returns the readings that only add diacritics, apostrophes or hyphens to
     /// the typed word.
     fn read_by_letters(&self, typed: &str) -> Result<Vec<Reading>> {
-        let mut texts = find_by_spelling(typed, self.dictionary)?;
+        let mut texts = self.find_possible_spellings(typed)?;
         texts.retain(|text| lacks_only_marks(typed, text));
         self.read_texts(typed, &texts)
+    }
+
+    /// Returns the texts with the simplified spelling of a typed word that the
+    /// settings allow.
+    fn find_possible_spellings(&self, typed: &str) -> Result<Vec<String>> {
+        let texts = find_by_spelling(typed, self.dictionary)?;
+        let possible_deviations = self.settings.possible_deviations();
+        Ok(possible_deviations.filter_spellings(typed, texts))
     }
 
     /// Reads the typed word as each of the texts that have its simplified
@@ -441,12 +464,29 @@ impl ReadingFinder<'_> {
     }
 
     fn read_by_pronunciation(&self, typed: &str) -> Result<Vec<Reading>> {
+        let possible_deviations = self.settings.possible_deviations();
+        if !possible_deviations.written_by_sound {
+            return Ok(vec![]);
+        }
+        let similar_texts = find_by_pronunciation(typed, self.dictionary, self.pronouncer)?;
+        let texts: Vec<_> = similar_texts.iter().map(|s| s.text.as_str()).collect();
+        let texts_with_other_ending = find_texts_with_other_ending(typed, &texts, self.dictionary)?;
+        let has_other_ending =
+            |similar: &SimilarText| texts_with_other_ending.contains(&similar.text.as_str());
         let read = |similar: &SimilarText| {
             let probability = similar.probability;
-            self.write_reading(typed, &similar.text, Origin::Pronunciation { probability })
+            let origin = if has_other_ending(similar) {
+                Origin::VerbForm { probability }
+            } else {
+                Origin::Pronunciation { probability }
+            };
+            self.write_reading(typed, &similar.text, origin)
         };
-        let texts = find_by_pronunciation(typed, self.dictionary, self.pronouncer)?;
-        texts.iter().map(read).collect()
+        similar_texts
+            .iter()
+            .filter(|similar| possible_deviations.mixed_verb_endings || !has_other_ending(similar))
+            .map(read)
+            .collect()
     }
 
     fn write_typed_word(&self, typed: &str) -> Result<Reading> {
@@ -462,7 +502,10 @@ impl ReadingFinder<'_> {
             .collect::<Result<_>>()?;
         let is_typed = text == normalize_word(typed);
         let origin = if is_typed { Origin::Typed } else { origin };
-        Ok(keep_as(&copy_style(typed, &words), origin))
+        Ok(Reading {
+            deviation: find_deviation(typed, text, origin),
+            ..keep_as(&copy_style(typed, &words), origin)
+        })
     }
 
     fn write_word(&self, word: &str) -> Result<String> {
@@ -470,6 +513,25 @@ impl ReadingFinder<'_> {
             return Ok(capitalize(word));
         }
         Ok(word.to_owned())
+    }
+}
+
+/// Returns what a typed word changed in the text that it stands for.
+fn find_deviation(typed: &str, text: &str, origin: Origin) -> Option<Deviation> {
+    match origin {
+        Origin::Typed | Origin::Kept | Origin::English { .. } | Origin::EnglishHomograph { .. } => {
+            None
+        }
+        Origin::Pronunciation { .. } => Some(Deviation::WrittenBySound),
+        Origin::VerbForm { .. } => Some(Deviation::MixedVerbEndings),
+        Origin::Spelling
+        | Origin::FewerDiacritics
+        | Origin::MoreDiacritics
+        | Origin::OtherLetters => Some(if has_same_letters(typed, text) {
+            Deviation::MissingAccents
+        } else {
+            Deviation::SimplifiedByRules
+        }),
     }
 }
 
@@ -549,6 +611,7 @@ fn keep_as(text: &str, origin: Origin) -> Reading {
         text: text.to_owned(),
         parts,
         origin,
+        deviation: None,
     }
 }
 
@@ -557,6 +620,7 @@ fn keep_verbatim(text: &str) -> Reading {
         text: text.to_owned(),
         parts: vec![Part::Verbatim],
         origin: Origin::Kept,
+        deviation: None,
     }
 }
 
@@ -565,6 +629,7 @@ fn keep_space(text: &str) -> Reading {
         text: text.to_owned(),
         parts: vec![],
         origin: Origin::Typed,
+        deviation: None,
     }
 }
 
@@ -573,6 +638,7 @@ mod tests {
     use super::*;
     use crate::model::Model;
     use crate::model::tests::{build, build_with_english};
+    use crate::pronunciation::tests::build_with_sounds;
 
     #[test]
     fn find_readings_lists_what_each_token_can_stand_for() {
@@ -772,6 +838,78 @@ mod tests {
     }
 
     #[test]
+    fn find_readings_only_lists_the_possible_deviations() {
+        let words = ["cote", "côté", "pomme", "régles", "règles", "réglés"];
+        let model = build(&["Oui."], &words.map(|word| (word, 1.0)));
+        let cases: [(&str, &str, &[&str]); 6] = [
+            ("cote", "", &["cote", "côté"]),
+            ("cote", "missing_accents = false", &["cote"]),
+            ("pome", "", &["pomme", "pome"]),
+            ("pome", "simplified_by_rules = false", &["pome"]),
+            ("pome", "missing_accents = false", &["pomme", "pome"]),
+            ("regles", "missing_accents = false", &["regles"]),
+        ];
+
+        for (typed, options, expected) in cases {
+            let settings = parse_typing(options);
+
+            let readings = find_possible_readings(typed, &model, &settings);
+
+            let actual: Vec<_> = readings.iter().map(|reading| &reading.text).collect();
+            assert_eq!(actual, expected, "{typed} {options}");
+        }
+    }
+
+    #[test]
+    fn find_readings_only_changes_the_ending_of_a_verb_when_it_can_be_mixed() {
+        let model = build_with_sounds(&[
+            ("m-m.an-@.ge-Z.r-R", None),
+            ("j-Z.é-e", None),
+            ("m-m.an-@.g-Z.é-e", Some("manger")),
+            ("m-m.an-@.g-Z.er-e", Some("manger")),
+        ]);
+        let ending = ("manger", Some(Deviation::MixedVerbEndings));
+        let sound = ("mangé", Some(Deviation::WrittenBySound));
+        let typed = ("manjé", None);
+        let cases = [
+            ("", vec![ending, sound, typed]),
+            ("mixed_verb_endings = false", vec![sound, typed]),
+            ("written_by_sound = false", vec![typed]),
+        ];
+
+        for (options, expected) in cases {
+            let settings = parse_typing(options);
+
+            let readings = find_possible_readings("manjé", &model, &settings);
+
+            let actual: Vec<_> = readings
+                .iter()
+                .map(|r| (&r.text[..], r.deviation))
+                .collect();
+            assert_eq!(actual, expected, "{options}");
+        }
+    }
+
+    #[test]
+    fn find_readings_gives_the_deviation_of_each_text() {
+        let words = ["cote", "côté", "cotte"];
+        let model = build(&["Oui."], &words.map(|word| (word, 1.0)));
+
+        let readings = find_word_readings("cote", "cote", &model);
+
+        let actual: Vec<_> = readings
+            .iter()
+            .map(|r| (&r.text[..], r.deviation))
+            .collect();
+        let expected = [
+            ("cote", None),
+            ("cotte", Some(Deviation::SimplifiedByRules)),
+            ("côté", Some(Deviation::MissingAccents)),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn find_readings_recognizes_the_longest_expression() {
         let words = [
             "deux",
@@ -857,6 +995,22 @@ mod tests {
             .into_iter()
             .map(|reading| (reading.text, reading.origin))
             .collect()
+    }
+
+    fn parse_typing(options: &str) -> Settings {
+        Settings::parse(&format!("[typing]\n{options}")).unwrap()
+    }
+
+    /// Returns the readings of a word alone.
+    fn find_possible_readings(typed: &str, model: &Model, settings: &Settings) -> Vec<Reading> {
+        let mut readings = find_readings(
+            &tokenize(typed),
+            &model.dictionary(),
+            &model.pronouncer(),
+            settings,
+        )
+        .unwrap();
+        readings.remove(0).readings
     }
 
     /// Returns the readings of a typed word of a text.

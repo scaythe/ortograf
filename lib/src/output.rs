@@ -46,7 +46,7 @@ pub fn write_text(corrected: &[CorrectedToken], format: Format) -> String {
 }
 
 fn write_markdown(corrected: &[CorrectedToken]) -> String {
-    let write = |CorrectedToken { token, text }: &CorrectedToken| match token.kind {
+    let write = |CorrectedToken { token, text, .. }: &CorrectedToken| match token.kind {
         TokenKind::Italic => format!("_{}_", token.content()),
         TokenKind::Code => format!("`{}`", token.content()),
         TokenKind::Word
@@ -65,7 +65,7 @@ fn write_html(corrected: &[CorrectedToken]) -> String {
 }
 
 fn write_plain(corrected: &[CorrectedToken]) -> String {
-    let write = |CorrectedToken { token, text }: &CorrectedToken| match token.kind {
+    let write = |CorrectedToken { token, text, .. }: &CorrectedToken| match token.kind {
         TokenKind::Italic | TokenKind::Code => token.content().to_owned(),
         TokenKind::Word
         | TokenKind::Verbatim

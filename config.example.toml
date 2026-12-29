@@ -2,6 +2,19 @@
 # capitals or in the simplified spelling gets the spelling of this list.
 words = ["git", "commit", "commits", "path", "GitHub"]
 
+# How you type, on purpose or by mistake. Set an option to false when you never
+# type this way.
+[typing]
+# You leave out accents, as in "cote" for "côté". The accents that leave no choice
+# are always added, as in "déjà" for "deja".
+missing_accents = true
+# You use the rules of the simplified spelling, as in "pome" for "pomme".
+simplified_by_rules = true
+# You write words as they sound, beyond these rules, as in "mezon" for "maison".
+written_by_sound = true
+# You mix the endings of a verb that sound the same, as in "manjé" for "manger".
+mixed_verb_endings = true
+
 # Text that replaces each abbreviation. When there are several ones, the sentence
 # decides between them.
 [abbreviations]

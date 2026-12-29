@@ -18,6 +18,7 @@ pub mod choice;
 pub mod correction;
 pub mod corrector;
 mod counts;
+pub mod deviations;
 pub mod dictionary;
 mod documentation;
 mod elision;
@@ -37,6 +38,7 @@ mod spelling;
 pub mod statistics;
 pub mod tokens;
 pub mod user_files;
+mod verb_forms;
 mod words;
 
 pub const DESCRIPTION: &str = env!("CARGO_PKG_DESCRIPTION");

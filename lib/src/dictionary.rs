@@ -67,6 +67,14 @@ impl<'a> Dictionary<'a> {
         )
     }
 
+    /// Returns the infinitives of the verbs that a word is a form of.
+    pub fn find_infinitives(&self, word: &str) -> Result<Vec<String>> {
+        self.find_texts(
+            "SELECT infinitive AS text FROM verb_forms WHERE text = ? ORDER BY infinitive",
+            word,
+        )
+    }
+
     /// Returns the probability of a word in English texts, if it is known there.
     pub fn find_english_probability(&self, word: &str) -> Result<Option<f64>> {
         let mut query = self

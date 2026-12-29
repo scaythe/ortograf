@@ -42,9 +42,22 @@ fn print_changes(tokens: &[CorrectedToken]) {
         let typed: String = words.iter().map(|word| word.token.text).collect();
         let corrected = join_texts(words);
         if typed != corrected {
-            eprintln!("{typed} → {corrected}");
+            eprintln!("{typed} → {corrected}{}", describe_deviations(words));
         }
     }
+}
+
+/// Writes the names of the deviations of some words between parentheses, if any.
+fn describe_deviations(words: &[CorrectedToken]) -> String {
+    let mut names: Vec<_> = words
+        .iter()
+        .filter_map(|word| Some(word.deviation?.name()))
+        .collect();
+    names.dedup();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(" ({})", names.join(", "))
 }
 
 /// Leaves out a space that becomes a hyphen, because it joins two words.
