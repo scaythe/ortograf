@@ -39,6 +39,7 @@ impl Engine {
         let Some(action) = read_key(KeyEvent { symbol, state }, is_composing) else {
             return Ok(false);
         };
+        self.work_around_lost_menu(&emitter).await?;
         let inserted = self.session.apply(action);
         self.show(&emitter).await?;
         if action == Action::ChangeFormat {
@@ -58,7 +59,7 @@ impl Engine {
         &mut self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
-        Self::register_properties(&emitter, write_menu(self.session.format)).await?;
+        self.register_menu(&emitter).await?;
         Ok(self.show(&emitter).await?)
     }
 
@@ -127,6 +128,10 @@ impl Engine {
 }
 
 impl Engine {
+    async fn register_menu(&self, emitter: &SignalEmitter<'_>) -> zbus::Result<()> {
+        Self::register_properties(emitter, write_menu(self.session.format)).await
+    }
+
     /// Changes the menu, because GNOME only reads the first one that the engine
     /// registers.
     async fn show_format(&self, emitter: &SignalEmitter<'_>) -> zbus::Result<()> {
@@ -159,5 +164,26 @@ impl Engine {
         self.session
             .correct()
             .unwrap_or_else(|error| format!("{error:#}"))
+    }
+}
+
+/// Workarounds for the defects of other programs. Each one can be removed, with
+/// its call, once the defect is corrected.
+impl Engine {
+    /// Defect of GNOME Shell, seen in version 51.2: the menu of the formats is
+    /// sometimes missing after the user selects the input method.
+    ///
+    /// GNOME Shell keeps the menu that it receives for the current input source.
+    /// It can receive the menu of ortograf before the message that the source has
+    /// changed, and it then keeps this menu for the previous source. The
+    /// function `_engineChanged` of its `js/misc/ibusManager.js` shows this.
+    ///
+    /// The workaround sends the menu again with the first letter of each text,
+    /// long after the change. GNOME Shell ignores a menu that it already has.
+    async fn work_around_lost_menu(&self, emitter: &SignalEmitter<'_>) -> zbus::Result<()> {
+        if !self.session.composition().is_empty() {
+            return Ok(());
+        }
+        self.register_menu(emitter).await
     }
 }
