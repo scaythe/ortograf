@@ -1,0 +1,13 @@
+[package]
+name = "ortograf-input-method"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "An input method that corrects a text while it is typed in another application"
+
+[dependencies]
+anyhow.workspace = true
+ortograf.workspace = true
+xkeysym = "0.2.1"
+zbus = { version = "6.9.0", features = ["ibus"] }

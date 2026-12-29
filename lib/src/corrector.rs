@@ -1,11 +1,12 @@
 //! Corrects texts with the model and the settings of the user.
 
 use anyhow::Result;
-use ortograf::correction::correct_text;
-use ortograf::model::Model;
-use ortograf::output::{Format, write_text};
-use ortograf::settings::Settings;
-use ortograf::user_files::{open_model, read_settings};
+
+use crate::correction::correct_text;
+use crate::model::Model;
+use crate::output::{Format, write_text};
+use crate::settings::Settings;
+use crate::user_files::{open_model, read_settings};
 
 pub struct Corrector {
     model: Model,

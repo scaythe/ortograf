@@ -3,7 +3,6 @@
 
 mod about;
 mod closing;
-mod corrector;
 mod editor;
 mod keyboard;
 mod model_builder;
@@ -11,10 +10,10 @@ mod page_window;
 
 use adw::prelude::*;
 use gtk::glib::{self, ExitCode};
+use ortograf::corrector::Corrector;
 use ortograf::user_files::has_model;
 
 use closing::set_window_close_shortcuts;
-use corrector::Corrector;
 use editor::{COPY_SHORTCUT, Editor, INSERT_SHORTCUT};
 use model_builder::{ProgressWindow, build_model};
 use page_window::build_page_window;

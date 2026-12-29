@@ -16,6 +16,7 @@ pub mod capitals;
 pub mod categories;
 pub mod choice;
 pub mod correction;
+pub mod corrector;
 mod counts;
 pub mod dictionary;
 mod documentation;

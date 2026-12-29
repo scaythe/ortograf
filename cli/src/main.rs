@@ -47,6 +47,9 @@ enum Command {
         /// Texts to restore, the standard input by default.
         files: Vec<PathBuf>,
     },
+    /// Corrects a text while it is typed in another application. The system
+    /// starts this command, through IBus on Linux.
+    InputMethod,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -94,5 +97,6 @@ fn run(command: Command) -> Result<()> {
         Command::Correct { file, format, .. } => correct(file.as_deref(), format.into()),
         Command::Readings { file } => list_readings(file.as_deref()),
         Command::Evaluate { files } => evaluate(&files),
+        Command::InputMethod => ortograf_input_method::run(),
     }
 }

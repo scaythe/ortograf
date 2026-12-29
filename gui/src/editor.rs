@@ -9,11 +9,11 @@ use anyhow::{Error, Result};
 use gtk::gdk::ModifierType;
 use gtk::gio::ActionEntry;
 use gtk::glib;
+use ortograf::corrector::Corrector;
 use ortograf::output::Format;
 
 use crate::about::show_about;
 use crate::closing::add_close_shortcuts;
-use crate::corrector::Corrector;
 use crate::keyboard::VirtualKeyboard;
 
 pub const INSERT_SHORTCUT: &str = "<Control>Return";

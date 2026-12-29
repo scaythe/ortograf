@@ -124,6 +124,31 @@ a custom shortcut for this program in the settings of GNOME.
 
 The two buttons replace the content of the clipboard.
 
+## Input method
+
+`ortograf input-method` corrects a text directly in the application where it is
+typed. It suits a sentence better than a long text. It works with IBus, the
+input method framework of GNOME.
+
+The typed text is underlined until it is inserted, and its correction, in
+Markdown, appears in a bubble next to it. Meanwhile:
+
+- Enter inserts the corrected text, without a line break
+- Escape inserts the typed text as it is
+- Left, Right, Home, End, Backspace and Delete edit the typed text. With Ctrl,
+  Left, Right, Backspace and Delete work by word
+- Tab, Up, Down, Page Up and Page Down do nothing
+
+When no text is underlined, all these keys go to the application. If you click
+elsewhere in the text or focus another field, the underlined text moves there.
+Nothing is corrected in a field that the application declares as a password or a
+PIN.
+
+IBus starts the command itself, as described in a component file that ortograf
+does not install yet. In this file, set the command to `ortograf input-method`,
+with the full path of `ortograf`, and declare an engine named `ortograf` with
+the `default` layout.
+
 ## Settings
 
 `ortograf/config.toml`, in the configuration directory of the user, `~/.config`
@@ -184,6 +209,11 @@ of a word. The correction then uses the rest of the sentence to choose one.
 - An English or technical word can be replaced by a French one that is spelled
   or sounds like it, such as "toml" by "ton", when the model has no better word
   for the sentence. To prevent this, mark the word or add it to the settings
+- In the input method, versions of kitty before 0.51 always show the cursor at
+  the end of the typed text
+- In the input method, the characters typed with the Compose key or a dead key
+  are missing from the typed text. For example, a dead circumflex then "e" gives
+  "e"
 
 ## Development
 
