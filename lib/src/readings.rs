@@ -10,7 +10,9 @@ use crate::elision::{elide_before, strip_elided};
 use crate::pronouncer::Pronouncer;
 use crate::pronunciation::{SimilarText, find_by_pronunciation};
 use crate::settings::Settings;
-use crate::simplify::{SimplifiedForm, has_diacritics, lacks_only_diacritics, lacks_only_marks};
+use crate::simplify::{
+    SimplifiedForm, has_diacritics, lacks_only_diacritics, lacks_only_marks, lacks_typed_diacritics,
+};
 use crate::spelling::find_by_spelling;
 use crate::tokens::{APOSTROPHES, HYPHEN, Token, TokenKind, tokenize};
 use crate::words::{capitalize, copy_style, normalize_word};
@@ -47,6 +49,12 @@ pub enum Origin {
     Kept,
     /// A text with the simplified spelling of the typed one.
     Spelling,
+    /// A text with the simplified spelling of the typed one, but without all its
+    /// diacritics.
+    FewerDiacritics,
+    /// A text that adds diacritics to a typed word that exists and already has
+    /// some.
+    MoreDiacritics,
     /// A text with the simplified spelling of a typed word that exists, but with
     /// other letters than it.
     OtherLetters,
@@ -232,17 +240,29 @@ impl ReadingFinder<'_> {
         if !self.dictionary.contains(&normalize_word(typed))? {
             return self.read_unknown_word(sentence, index);
         }
-        if has_diacritics(typed) || can_be_name(sentence, index) {
-            return Ok(vec![self.write_reading(
-                typed,
-                &normalize_word(typed),
-                Origin::Typed,
-            )?]);
+        if can_be_name(sentence, index) {
+            return Ok(vec![self.write_typed_word(typed)?]);
+        }
+        if has_diacritics(typed) {
+            return self.read_accented_word(typed);
         }
         if SimplifiedForm::of(typed).as_str() != normalize_word(typed) {
             return self.read_by_letters(typed);
         }
         self.read_simplified_word(typed)
+    }
+
+    /// Returns the readings of a typed word that exists and has diacritics, but
+    /// that can lack others, as "désole" does for "désolé".
+    fn read_accented_word(&self, typed: &str) -> Result<Vec<Reading>> {
+        let mut readings = vec![self.write_typed_word(typed)?];
+        let word = normalize_word(typed);
+        for text in find_by_spelling(typed, self.dictionary)? {
+            if text != word && lacks_only_diacritics(typed, &text) {
+                readings.push(self.write_reading(typed, &text, Origin::MoreDiacritics)?);
+            }
+        }
+        Ok(readings)
     }
 
     /// Returns the readings of a typed word that exists, and that can also be the
@@ -409,7 +429,14 @@ impl ReadingFinder<'_> {
     /// Reads the typed word as each of the texts that have its simplified
     /// spelling.
     fn read_texts(&self, typed: &str, texts: &[String]) -> Result<Vec<Reading>> {
-        let read = |text: &String| self.write_reading(typed, text, Origin::Spelling);
+        let read = |text: &String| {
+            let origin = if lacks_typed_diacritics(typed, text) {
+                Origin::FewerDiacritics
+            } else {
+                Origin::Spelling
+            };
+            self.write_reading(typed, text, origin)
+        };
         texts.iter().map(read).collect()
     }
 
@@ -420,6 +447,10 @@ impl ReadingFinder<'_> {
         };
         let texts = find_by_pronunciation(typed, self.dictionary, self.pronouncer)?;
         texts.iter().map(read).collect()
+    }
+
+    fn write_typed_word(&self, typed: &str) -> Result<Reading> {
+        self.write_reading(typed, &normalize_word(typed), Origin::Typed)
     }
 
     /// Writes a text of the dictionary with the capitals of its names, and in the
@@ -689,6 +720,58 @@ mod tests {
     }
 
     #[test]
+    fn find_readings_adds_diacritics_to_a_known_word_that_has_some() {
+        let words = ["désole", "désolé", "une", "l'étalé", "létale"];
+        let model = build(&["Une."], &words.map(|word| (word, 1.0)));
+        let typed_only = |text: &str| vec![(text.to_owned(), Origin::Typed)];
+        let cases = [
+            (
+                "désole",
+                "désole",
+                vec![
+                    ("désole".to_owned(), Origin::Typed),
+                    ("désolé".to_owned(), Origin::MoreDiacritics),
+                ],
+            ),
+            ("désolé", "désolé", typed_only("désolé")),
+            ("létale", "létale", typed_only("létale")),
+            ("une Désole", "Désole", typed_only("Désole")),
+        ];
+
+        for (text, typed, expected) in cases {
+            let actual = find_origins(text, typed, &model);
+
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn find_readings_tells_the_texts_without_a_typed_diacritic() {
+        let words = ["intéresse", "intéressé", "règles", "réglés"];
+        let model = build(&["Oui."], &words.map(|word| (word, 1.0)));
+        let cases = [
+            (
+                "interessé",
+                [
+                    ("intéresse", Origin::FewerDiacritics),
+                    ("intéressé", Origin::Spelling),
+                ],
+            ),
+            (
+                "régles",
+                [("règles", Origin::Spelling), ("réglés", Origin::Spelling)],
+            ),
+        ];
+
+        for (typed, expected) in cases {
+            let actual = find_origins(typed, typed, &model);
+
+            let expected = expected.map(|(text, origin)| (text.to_owned(), origin));
+            assert_eq!(actual, expected, "{typed}");
+        }
+    }
+
+    #[test]
     fn find_readings_recognizes_the_longest_expression() {
         let words = [
             "deux",
@@ -766,6 +849,14 @@ mod tests {
     fn find_texts(text: &str, typed: &str, model: &Model) -> Vec<String> {
         let readings = find_word_readings(text, typed, model);
         readings.into_iter().map(|reading| reading.text).collect()
+    }
+
+    fn find_origins(text: &str, typed: &str, model: &Model) -> Vec<(String, Origin)> {
+        let readings = find_word_readings(text, typed, model);
+        readings
+            .into_iter()
+            .map(|reading| (reading.text, reading.origin))
+            .collect()
     }
 
     /// Returns the readings of a typed word of a text.

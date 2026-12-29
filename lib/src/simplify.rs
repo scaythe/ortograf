@@ -89,6 +89,31 @@ pub fn lacks_only_diacritics(typed: &str, text: &str) -> bool {
     lacks_only_marks(typed, text) && text.chars().all(char::is_alphabetic)
 }
 
+/// Tells whether a vowel of a typed word has a diacritic, but not the same vowel
+/// of a text, as in "interessé" and "intéresse", but not in "régles" and
+/// "règles". The two must have the same simplified form.
+pub fn lacks_typed_diacritics(typed: &str, text: &str) -> bool {
+    let typed = find_accented_vowels(typed);
+    let text = find_accented_vowels(text);
+    typed.iter().zip(text).any(|(typed, text)| *typed && !text)
+}
+
+/// Tells, for each vowel of a word, whether it has a diacritic. The u of "qu" is
+/// left out, because a simplified spelling can lack it.
+fn find_accented_vowels(word: &str) -> Vec<bool> {
+    let letters: Vec<char> = split_ligatures(&normalize_word(word))
+        .replace("qu", "q")
+        .nfc()
+        .collect();
+    letters
+        .into_iter()
+        .filter_map(|letter| {
+            let base = letter.nfd().next()?;
+            VOWELS.contains(base).then_some(base != letter)
+        })
+        .collect()
+}
+
 /// Returns the letters and the diacritics of a text, each diacritic after its
 /// letter.
 fn split_diacritics(text: &str) -> Vec<char> {
@@ -256,6 +281,31 @@ mod tests {
         ] {
             assert_eq!(
                 lacks_only_diacritics(typed, text),
+                expected,
+                "{typed} {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn lacks_typed_diacritics_compares_each_vowel() {
+        let cases = [
+            ("interessé", "intéresse", true),
+            ("interessé", "intéressé", false),
+            ("régles", "règles", false),
+            ("régles", "réglés", false),
+            ("chapître", "chapitre", true),
+            ("qelqé", "quelque", true),
+            ("aprétée", "apprêtée", false),
+            ("lété", "l'été", false),
+            ("sale", "salle", false),
+            ("e\u{301}te", "ete", true),
+            ("", "", false),
+        ];
+
+        for (typed, text, expected) in cases {
+            assert_eq!(
+                lacks_typed_diacritics(typed, text),
                 expected,
                 "{typed} {text}"
             );

@@ -16,6 +16,14 @@ const MIN_REPLACEMENT_RATIO: f64 = 30.0;
 /// for "sale", is made this many times less probable. It is an error more often
 /// than a reading that only adds accents.
 const OTHER_LETTERS_HANDICAP: f64 = 3.0;
+/// A word with more diacritics than a typed one that exists, such as "désolé" for
+/// "désole", is made this many times less probable. A word typed with some
+/// diacritics is complete more often than one typed without any.
+const MORE_DIACRITICS_HANDICAP: f64 = 3.0;
+/// A word without a diacritic of the typed one, such as "intéresse" for
+/// "interessé", is made this many times less probable. A typed diacritic is
+/// rarely wrong, but "chapître" has to give "chapitre".
+const FEWER_DIACRITICS_HANDICAP: f64 = 1000.0;
 /// A word that only sounds like the typed one is made this many times less
 /// probable, on top of the probability of its pronunciation. Without this, it
 /// would replace too many foreign words.
@@ -121,6 +129,8 @@ fn weigh_origin(origin: Origin) -> f64 {
     match origin {
         Origin::Typed => MIN_REPLACEMENT_RATIO.ln(),
         Origin::Kept | Origin::Spelling => 0.0,
+        Origin::FewerDiacritics => -FEWER_DIACRITICS_HANDICAP.ln(),
+        Origin::MoreDiacritics => -MORE_DIACRITICS_HANDICAP.ln(),
         Origin::OtherLetters => -OTHER_LETTERS_HANDICAP.ln(),
         Origin::English { probability } => (probability / UNKNOWN_WORD_PROBABILITY).ln(),
         Origin::EnglishHomograph { probability } => {

@@ -7,7 +7,7 @@ use ortograf::settings::Settings;
 use ortograf::tokens::{TokenKind, tokenize};
 use rusqlite::Connection;
 
-const SENTENCES: [&str; 9] = [
+const SENTENCES: [&str; 11] = [
     "Il va à la mer.",
     "Il a la clé.",
     "Où est l'homme qui a mangé ?",
@@ -17,6 +17,8 @@ const SENTENCES: [&str; 9] = [
     "La salle est grande.",
     "Une assiette sale.",
     "L'ami a des amis.",
+    "Il prépare la salle.",
+    "Il a préparé la salle.",
 ];
 const SETTINGS: &str = r#"
     words = ["git", "Zoé", "ij"]
@@ -49,6 +51,12 @@ fn correct_replaces_a_known_word_only_when_the_context_calls_for_it() {
 fn correct_keeps_a_known_word_typed_with_more_than_its_simplified_form() {
     assert_eq!(correct("salle"), "salle");
     assert_eq!(correct("où"), "où");
+}
+
+#[test]
+fn correct_adds_the_diacritics_that_a_known_word_lacks_when_the_context_calls_for_it() {
+    assert_eq!(correct("il a prépare la salle"), "il a préparé la salle");
+    assert_eq!(correct("il prépare la salle"), "il prépare la salle");
 }
 
 #[test]

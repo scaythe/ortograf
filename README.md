@@ -180,8 +180,9 @@ of a word. The correction then uses the rest of the sentence to choose one.
    "l'API"
 3. An expression of the lexicon typed as separate words, such as "sine qua non",
    is corrected as a whole
-4. A known word typed with diacritics, such as "où", stays as it is. So does a
-   known word with a capital inside a sentence, which can be a name
+4. A known word with a capital inside a sentence stays as it is, because it can
+   be a name. A known word typed with diacritics keeps them, but it can get
+   others, such as "désolé" for "désole"
 5. For each other word, the model lists the readings with the same simplified
    spelling. A reading is a word, several words joined by a hyphen, or a word
    after an elided one such as "l'". When no reading has this spelling, the
@@ -191,6 +192,9 @@ of a word. The correction then uses the rest of the sentence to choose one.
    word is rare. An unknown word with a capital inside a sentence is an
    exception, because it can be a name. The correction either leaves it as it
    is, or only adds diacritics, apostrophes or hyphens.
+
+   A typed diacritic counts too: "interessé" gives "intéressé", and "intéresse"
+   only when it is much more probable.
 
    The correction then keeps the most probable sequence of words in each
    sentence. The probability of a word depends on the two words before it. When
@@ -206,7 +210,8 @@ of a word. The correction then uses the rest of the sentence to choose one.
 7. A typed word that exists is replaced only by a word that is much more
    probable. The difference must be greater for a word with other letters, such
    as "salle" for "sale", than for a word with other accents, such as "passé"
-   for "passe"
+   for "passe". It must also be greater when the typed word already has
+   diacritics, as "désole" does
 8. The first word of each sentence and of each paragraph gets a capital. After a
    line that ends with a comma or a colon, such as the greeting of a letter, the
    first word stays as it is. So does the first word of a list item or of a
