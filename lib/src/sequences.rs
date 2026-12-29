@@ -135,8 +135,8 @@ fn keep_best(
     last: PrecedingEntries,
     new: Sequence,
 ) {
-    let is_worse = |kept: &Sequence| kept.score >= new.score;
-    if !sequences.get(&last).is_some_and(is_worse) {
+    let is_at_least_as_good = |kept: &Sequence| kept.score >= new.score;
+    if !sequences.get(&last).is_some_and(is_at_least_as_good) {
         sequences.insert(last, new);
     }
 }
