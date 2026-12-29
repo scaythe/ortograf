@@ -18,11 +18,6 @@ use crate::keyboard::VirtualKeyboard;
 
 pub const INSERT_SHORTCUT: &str = "<Control>Return";
 pub const COPY_SHORTCUT: &str = "<Control><Shift>Return";
-const FORMATS: [(Format, &str); 3] = [
-    (Format::Markdown, "Markdown"),
-    (Format::Html, "HTML"),
-    (Format::Text, "Plain text"),
-];
 const WINDOW_WIDTH: i32 = 900;
 const PASTE_BLOCKING_MODIFIERS: ModifierType = ModifierType::SHIFT_MASK
     .union(ModifierType::CONTROL_MASK)
@@ -54,7 +49,7 @@ impl Editor {
     }
 
     fn build(application: &adw::Application, corrector: Corrector) -> Self {
-        let formats = gtk::DropDown::from_strings(&FORMATS.map(|(_, name)| name));
+        let formats = gtk::DropDown::from_strings(&Format::ALL.map(Format::name));
         let typed = build_text_view();
         let corrected = build_text_view();
         corrected.set_editable(false);
@@ -153,8 +148,7 @@ impl Editor {
     }
 
     fn read_format(&self) -> Format {
-        let (format, _) = FORMATS[self.formats.selected() as usize];
-        format
+        Format::ALL[self.formats.selected() as usize]
     }
 
     /// Copies the corrected text, then closes the window.

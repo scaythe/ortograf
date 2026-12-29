@@ -131,19 +131,23 @@ The two buttons replace the content of the clipboard.
 typed. It suits a sentence better than a long text. It works with IBus, the
 input method framework of GNOME.
 
-The typed text is underlined until it is inserted, and its correction, in
-Markdown, appears in a bubble next to it. Meanwhile:
+The typed text is underlined until it is inserted, and its correction appears in
+a bubble next to it. Meanwhile:
 
 - Enter inserts the corrected text, without a line break
 - Escape inserts the typed text as it is
 - Left, Right, Home, End, Backspace and Delete edit the typed text. With Ctrl,
   Left, Right, Backspace and Delete work by word
-- Tab, Up, Down, Page Up and Page Down do nothing
+- Tab changes the format of the corrected text: Markdown, HTML, then plain text
+- Up, Down, Page Up and Page Down do nothing
 
 When no text is underlined, all these keys go to the application. If you click
 elsewhere in the text or focus another field, the underlined text moves there.
 Nothing is corrected in a field that the application declares as a password or a
 PIN.
+
+You can also change the format from the input source menu of GNOME. The format
+goes back to Markdown when IBus restarts.
 
 IBus starts the command itself, as described in a component file that ortograf
 does not install yet. In this file, set the command to `ortograf input-method`,

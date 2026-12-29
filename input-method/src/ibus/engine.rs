@@ -4,8 +4,9 @@ use zbus::object_server::SignalEmitter;
 use zbus::{Variant, fdo, interface};
 
 use super::keys::{KeyEvent, read_key};
+use super::menu::{read_choice, write_items, write_menu};
 use super::text::{count_letters, write_text, write_underlined_text};
-use crate::session::Session;
+use crate::session::{Action, Session};
 
 /// The purposes of a text field, as IBus numbers them.
 const PASSWORD: u32 = 8;
@@ -40,6 +41,9 @@ impl Engine {
         };
         let inserted = self.session.apply(action);
         self.show(&emitter).await?;
+        if action == Action::ChangeFormat {
+            self.show_format(&emitter).await?;
+        }
         if let Some(text) = inserted {
             Self::commit_text(&emitter, write_text(&text)).await?;
         }
@@ -54,6 +58,7 @@ impl Engine {
         &mut self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
+        Self::register_properties(&emitter, write_menu(self.session.format)).await?;
         Ok(self.show(&emitter).await?)
     }
 
@@ -63,6 +68,21 @@ impl Engine {
         &mut self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
+        Ok(self.show(&emitter).await?)
+    }
+
+    /// Receives each choice of the menu that changes.
+    async fn property_activate(
+        &mut self,
+        key: &str,
+        state: u32,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> fdo::Result<()> {
+        let Some(format) = read_choice(key, state) else {
+            return Ok(());
+        };
+        self.session.format = format;
+        self.show_format(&emitter).await?;
         Ok(self.show(&emitter).await?)
     }
 
@@ -76,6 +96,15 @@ impl Engine {
         self.is_secret = matches!(purpose, PASSWORD | PIN);
         self.show(&emitter).await
     }
+
+    #[zbus(signal)]
+    async fn register_properties(
+        emitter: &SignalEmitter<'_>,
+        menu: Variant<'_>,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn update_property(emitter: &SignalEmitter<'_>, item: Variant<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn commit_text(emitter: &SignalEmitter<'_>, text: Variant<'_>) -> zbus::Result<()>;
@@ -98,6 +127,15 @@ impl Engine {
 }
 
 impl Engine {
+    /// Changes the menu, because GNOME only reads the first one that the engine
+    /// registers.
+    async fn show_format(&self, emitter: &SignalEmitter<'_>) -> zbus::Result<()> {
+        for item in write_items(self.session.format) {
+            Self::update_property(emitter, item).await?;
+        }
+        Ok(())
+    }
+
     /// Shows the typed text in the application, and its correction next to it.
     async fn show(&self, emitter: &SignalEmitter<'_>) -> zbus::Result<()> {
         let composition = self.session.composition();

@@ -4,14 +4,37 @@ use pulldown_cmark::{Parser, html};
 
 use crate::tokens::{CorrectedToken, TokenKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     /// Closes the marks of italics and of code.
+    #[default]
     Markdown,
     /// Converts the Markdown text into HTML.
     Html,
     /// Removes the marks of italics and of code.
     Text,
+}
+
+impl Format {
+    pub const ALL: [Self; 3] = [Self::Markdown, Self::Html, Self::Text];
+
+    /// Returns the name that the user sees.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Markdown => "Markdown",
+            Self::Html => "HTML",
+            Self::Text => "Plain text",
+        }
+    }
+
+    /// Returns the format after this one, and the first one after the last one.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Markdown => Self::Html,
+            Self::Html => Self::Text,
+            Self::Text => Self::Markdown,
+        }
+    }
 }
 
 pub fn write_text(corrected: &[CorrectedToken], format: Format) -> String {

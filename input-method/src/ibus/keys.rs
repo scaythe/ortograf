@@ -41,12 +41,10 @@ fn read_command(event: KeyEvent) -> Option<Action> {
         Keysym::Right => Action::Move(next),
         Keysym::Home => Action::Move(Place::Start),
         Keysym::End => Action::Move(Place::End),
-        Keysym::Tab
-        | Keysym::ISO_Left_Tab
-        | Keysym::Up
-        | Keysym::Down
-        | Keysym::Page_Up
-        | Keysym::Page_Down => Action::DoNothing,
+        Keysym::Tab => Action::ChangeFormat,
+        Keysym::ISO_Left_Tab | Keysym::Up | Keysym::Down | Keysym::Page_Up | Keysym::Page_Down => {
+            Action::DoNothing
+        }
         _ => return None,
     })
 }
@@ -102,6 +100,7 @@ mod tests {
             (Keysym::Left, 0, Action::Move(Place::PreviousLetter)),
             (Keysym::Left, CONTROL, Action::Move(Place::PreviousWord)),
             (Keysym::Delete, CONTROL, Action::Delete(Place::NextWord)),
+            (Keysym::Tab, 0, Action::ChangeFormat),
             (Keysym::Up, 0, Action::DoNothing),
         ] {
             let actual = read(symbol, state, true);

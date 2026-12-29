@@ -16,6 +16,7 @@ pub enum Action {
     Delete(Place),
     InsertCorrected,
     InsertTyped,
+    ChangeFormat,
     /// Keeps the key from the application, where it would move the cursor away
     /// from the typed text.
     DoNothing,
@@ -24,6 +25,8 @@ pub enum Action {
 #[derive(Default)]
 pub struct Session {
     composition: Composition,
+    /// The format of the corrected text.
+    pub format: Format,
     /// Opened at the first correction. The mutex lets several threads share the
     /// session, which the model alone does not allow.
     corrector: Mutex<Option<Corrector>>,
@@ -48,6 +51,7 @@ impl Session {
             Action::Delete(place) => self.composition.delete_to(place),
             Action::InsertCorrected => return Some(self.take_corrected()),
             Action::InsertTyped => return Some(self.composition.take()),
+            Action::ChangeFormat => self.format = self.format.next(),
             Action::DoNothing => {}
         }
         None
@@ -61,15 +65,17 @@ impl Session {
         corrected.unwrap_or(typed)
     }
 
-    /// Returns the correction of the typed text, in Markdown.
+    /// Returns the correction of the typed text, in the chosen format.
     pub fn correct(&self) -> Result<String> {
         let mut opened = self.corrector.lock().expect("no correction panics");
         let corrector = match opened.take() {
             Some(corrector) => corrector,
             None => Corrector::open()?,
         };
-        opened
+        let corrected = opened
             .insert(corrector)
-            .correct(&self.composition.text(), Format::Markdown)
+            .correct(&self.composition.text(), self.format)?;
+        // HTML ends with a line break, which would send the text in a terminal.
+        Ok(corrected.trim_end_matches('\n').to_owned())
     }
 }

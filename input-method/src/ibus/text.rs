@@ -8,7 +8,7 @@ const UNDERLINE: u32 = 1;
 const SINGLE_LINE: u32 = 1;
 
 /// Fields that IBus expects in each structure, and that stay empty here.
-type Attachments = HashMap<String, Variant<'static>>;
+pub type Attachments = HashMap<String, Variant<'static>>;
 
 pub fn write_text(text: &str) -> Variant<'static> {
     write_with_attributes(text, Vec::new())

@@ -6,6 +6,7 @@
 mod engine;
 mod factory;
 mod keys;
+mod menu;
 mod text;
 
 use anyhow::Result;
