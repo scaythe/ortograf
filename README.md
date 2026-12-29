@@ -37,9 +37,10 @@ one is much more probable in the sentence: "il a dis ans" gives "il a dix ans",
 but "une assiette sale" stays.
 
 A word can also be typed as it sounds: "orkestre" for "orchestre", "bato" for
-"bateau", "sience" for "science". This only works when what is typed is neither
-a word nor the simplified spelling of one: "fam" gives "femme", but "fame" gives
-"famé".
+"bateau", "sience" for "science". This only works when what is typed is not a
+word. When it is the simplified spelling of a word, the correction prefers that
+word, unless one that sounds like the typed one is much more probable in the
+sentence: "le meson" gives "le méson", but "à la meson" gives "à la maison".
 
 Several proposals to reform French spelling have rules like these, for example
 the Beslais report of 1965 and the
@@ -211,13 +212,15 @@ of a word. The correction then uses the rest of the sentence to choose one.
    others, such as "désolé" for "désole"
 5. For each other word, the model lists the readings with the same simplified
    spelling. A reading is a word, several words joined by a hyphen, or a word
-   after an elided one such as "l'". When no reading has this spelling, the
-   model guesses the most probable pronunciations of the typed word in French,
-   and lists the words that have one of them. When an unknown word is a French
-   word typed without its diacritics, the correction adds them, even if that
-   word is rare. An unknown word with a capital inside a sentence is an
-   exception, because it can be a name. The correction either leaves it as it
-   is, or only adds diacritics, apostrophes or hyphens.
+   after an elided one such as "l'". For an unknown word, the model also guesses
+   its most probable pronunciations in French, and lists the words that have one
+   of them. A word that only sounds like the typed one has to be much more
+   probable than the words with the same simplified spelling: "à la meson" gives
+   "à la maison", but "le meson" gives "le méson". When an unknown word is a
+   French word typed without its diacritics, the correction does not leave it as
+   it is, even if that French word is rare. An unknown word with a capital
+   inside a sentence is an exception, because it can be a name. The correction
+   either leaves it as it is, or only adds diacritics, apostrophes or hyphens.
 
    A typed diacritic counts too: "interessé" gives "intéressé", and "intéresse"
    only when it is much more probable.

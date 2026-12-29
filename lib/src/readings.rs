@@ -26,6 +26,13 @@ const SINGLE_SPACE: &str = " ";
 /// The number of words of the longest expressions of Lexique, such as "fur et à
 /// mesure".
 const MAX_EXPRESSION_WORDS: usize = 4;
+/// The probability that an unknown word is written as it sounds, when it does not
+/// have the simplified spelling of any word. Nothing else explains it.
+const SOUND_ALONE_PROBABILITY: f64 = 1.0;
+/// The probability that an unknown word is written as it sounds, when it has the
+/// simplified spelling of another word. "meson" gives "maison" only when it is
+/// much more probable than "méson" in the sentence.
+const SOUND_BESIDES_SPELLING_PROBABILITY: f64 = 1e-4;
 
 /// A token with its readings. There is at least one, and a single one is
 /// certain.
@@ -65,7 +72,7 @@ pub enum Origin {
     /// other letters than it.
     OtherLetters,
     /// A text that sounds like the typed one, with the probability that the typed
-    /// one is pronounced so.
+    /// one stands for this sound.
     Pronunciation { probability: f64 },
     /// A text that sounds like the typed one, but that replaces its ending by
     /// another one of the same verb.
@@ -415,9 +422,8 @@ impl ReadingFinder<'_> {
             .find_english_probability(&normalize_word(typed))
     }
 
-    /// Returns the readings of an unknown word. Many words can sound like it, so
-    /// its spelling comes first. A name is often not French, so its sound is not
-    /// used.
+    /// Returns the readings of an unknown word, by its spelling and by its sound.
+    /// A name is often not French, so its sound is not used.
     fn read_similar_words(&self, sentence: &[Token], index: usize) -> Result<Vec<Reading>> {
         let typed = sentence[index].text;
         if can_be_name(sentence, index) {
@@ -427,10 +433,16 @@ impl ReadingFinder<'_> {
         if texts.is_empty() {
             return self.read_by_pronunciation(typed);
         }
-        // The filter comes after the search by sound. When it leaves no text, this
-        // search would replace "pome" by a word farther from it, such as "paume".
         let possible_deviations = self.settings.possible_deviations();
-        self.read_texts(typed, &possible_deviations.filter_spellings(typed, texts))
+        let texts = possible_deviations.filter_spellings(typed, texts);
+        if texts.is_empty() {
+            // The search by sound would replace "pome" by a word farther from it
+            // than "pomme", such as "paume".
+            return Ok(vec![]);
+        }
+        let mut readings = self.read_texts(typed, &texts)?;
+        readings.extend(self.read_by_pronunciation_besides(typed, &texts)?);
+        Ok(readings)
     }
 
     /// Returns the readings that only add diacritics, apostrophes or hyphens to
@@ -464,17 +476,54 @@ impl ReadingFinder<'_> {
     }
 
     fn read_by_pronunciation(&self, typed: &str) -> Result<Vec<Reading>> {
-        let possible_deviations = self.settings.possible_deviations();
-        if !possible_deviations.written_by_sound {
+        let similar_texts = self.find_similar_texts(typed)?;
+        self.read_similar_texts(typed, &similar_texts, &[], SOUND_ALONE_PROBABILITY)
+    }
+
+    /// Returns the readings by sound of a word that also has the simplified
+    /// spelling of some texts.
+    fn read_by_pronunciation_besides(
+        &self,
+        typed: &str,
+        spellings: &[String],
+    ) -> Result<Vec<Reading>> {
+        let similar_texts = self.find_similar_texts(typed)?;
+        self.read_similar_texts(
+            typed,
+            &similar_texts,
+            spellings,
+            SOUND_BESIDES_SPELLING_PROBABILITY,
+        )
+    }
+
+    fn find_similar_texts(&self, typed: &str) -> Result<Vec<SimilarText>> {
+        if !self.settings.possible_deviations().written_by_sound {
             return Ok(vec![]);
         }
-        let similar_texts = find_by_pronunciation(typed, self.dictionary, self.pronouncer)?;
-        let texts: Vec<_> = similar_texts.iter().map(|s| s.text.as_str()).collect();
+        find_by_pronunciation(typed, self.dictionary, self.pronouncer)
+    }
+
+    /// Reads the typed word as each of the texts that sound like it. The other
+    /// possible texts, found by its spelling, can be forms of the same verbs.
+    /// `sound_probability` is the probability that the word is written as it
+    /// sounds.
+    fn read_similar_texts(
+        &self,
+        typed: &str,
+        similar_texts: &[SimilarText],
+        spellings: &[String],
+        sound_probability: f64,
+    ) -> Result<Vec<Reading>> {
+        let texts: Vec<_> = similar_texts
+            .iter()
+            .map(|similar| similar.text.as_str())
+            .chain(spellings.iter().map(String::as_str))
+            .collect();
         let texts_with_other_ending = find_texts_with_other_ending(typed, &texts, self.dictionary)?;
         let has_other_ending =
             |similar: &SimilarText| texts_with_other_ending.contains(&similar.text.as_str());
         let read = |similar: &SimilarText| {
-            let probability = similar.probability;
+            let probability = sound_probability * similar.probability;
             let origin = if has_other_ending(similar) {
                 Origin::VerbForm { probability }
             } else {
@@ -482,9 +531,10 @@ impl ReadingFinder<'_> {
             };
             self.write_reading(typed, &similar.text, origin)
         };
+        let allows_mixed_endings = self.settings.possible_deviations().mixed_verb_endings;
         similar_texts
             .iter()
-            .filter(|similar| possible_deviations.mixed_verb_endings || !has_other_ending(similar))
+            .filter(|similar| allows_mixed_endings || !has_other_ending(similar))
             .map(read)
             .collect()
     }
@@ -888,6 +938,52 @@ mod tests {
                 .collect();
             assert_eq!(actual, expected, "{options}");
         }
+    }
+
+    #[test]
+    fn find_readings_also_uses_the_sound_of_a_word_with_a_known_spelling() {
+        let model = build_with_sounds(&[
+            ("m-m.e-E.r-R", None),
+            ("m-m.é-e.s-z.on-§", None),
+            ("m-m.ai-E.s-z.on-§", None),
+        ]);
+
+        let readings = find_word_readings("la meson", "meson", &model);
+
+        let actual: Vec<_> = readings
+            .iter()
+            .map(|r| (&r.text[..], r.deviation))
+            .collect();
+        let expected = [
+            ("méson", Some(Deviation::MissingAccents)),
+            ("maison", Some(Deviation::WrittenBySound)),
+        ];
+        assert_eq!(actual, expected);
+        let Origin::Pronunciation { probability } = readings[1].origin else {
+            panic!("{:?}", readings[1].origin);
+        };
+        assert!(probability <= SOUND_BESIDES_SPELLING_PROBABILITY);
+    }
+
+    #[test]
+    fn find_readings_compares_the_endings_with_the_known_spellings() {
+        let model = build_with_sounds(&[
+            ("d-d.e-e.b-b", None),
+            ("d-d.é-e.b-b.u-y.t-t.é-e", Some("débuter")),
+            ("d-d.é-e.b-b.u-y.t-t.er-e", Some("débuter")),
+        ]);
+
+        let readings = find_word_readings("il a debuté", "debuté", &model);
+
+        let actual: Vec<_> = readings
+            .iter()
+            .map(|r| (&r.text[..], r.deviation))
+            .collect();
+        let expected = [
+            ("débuté", Some(Deviation::MissingAccents)),
+            ("débuter", Some(Deviation::MixedVerbEndings)),
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[test]
