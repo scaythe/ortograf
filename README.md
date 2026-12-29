@@ -219,11 +219,14 @@ of a word. The correction then uses the rest of the sentence to choose one.
    its most probable pronunciations in French, and lists the words that have one
    of them. A word that only sounds like the typed one has to be much more
    probable than the words with the same simplified spelling: "à la meson" gives
-   "à la maison", but "le meson" gives "le méson". When an unknown word is a
-   French word typed without its diacritics, the correction does not leave it as
-   it is, even if that French word is rare. An unknown word with a capital
-   inside a sentence is an exception, because it can be a name. The correction
-   either leaves it as it is, or only adds diacritics, apostrophes or hyphens.
+   "à la maison", but "le meson" gives "le méson". Among the words with the same
+   sound, one that only adds silent letters to another is less probable when
+   these letters were not typed. For "bato", "bateaux" is less probable than
+   "bateau" because of its silent "x". When an unknown word is a French word
+   typed without its diacritics, the correction does not leave it as it is, even
+   if that French word is rare. An unknown word with a capital inside a sentence
+   is an exception, because it can be a name. The correction either leaves it as
+   it is, or only adds diacritics, apostrophes or hyphens.
 
    A typed diacritic counts too: "interessé" gives "intéressé", and "intéresse"
    only when it is much more probable.

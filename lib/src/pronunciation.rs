@@ -10,6 +10,7 @@ use crate::elision::{ELIDED_WORDS, elide_before, strip_elided};
 use crate::graphemes::simplify_phoneme;
 use crate::pronouncer::Pronouncer;
 use crate::simplify::SimplifiedForm;
+use crate::words::normalize_word;
 
 /// The sounds that can follow themselves in a word, because each stands for two
 /// close ones: "fille" ends with an i and a y sound, both written "i".
@@ -103,6 +104,18 @@ fn has_more_letters(word: &str, other: &str) -> bool {
         .starts_with(SimplifiedForm::of(other).as_str())
 }
 
+/// Tells whether a typed word lacks the end of a text that sounds like it. This
+/// end is silent when another similar text does without it: "bato" lacks the "x"
+/// of "bateaux", as "bateau" shows.
+pub fn omits_silent_ending(typed: &str, text: &str, similar_texts: &[SimilarText]) -> bool {
+    let typed = normalize_word(typed);
+    let is_omitted = |ending: &str| !ending.is_empty() && !typed.ends_with(ending);
+    similar_texts
+        .iter()
+        .filter_map(|similar| text.strip_prefix(&similar.text))
+        .any(is_omitted)
+}
+
 #[cfg(test)]
 pub mod tests {
     use rusqlite::Connection;
@@ -111,6 +124,23 @@ pub mod tests {
     use crate::graphemes::{Grapheme, MIN_GRAPHEME_COUNT, split_graphemes};
     use crate::model::{LexiconWord, Model, ModelSources, build_model};
     use crate::verb_forms::{Mood, VerbForm};
+
+    #[test]
+    fn omits_silent_ending_compares_the_similar_texts() {
+        let similar_texts = ["bateau", "bateaux"].map(|text| SimilarText {
+            text: text.to_owned(),
+            probability: 1.0,
+        });
+        for (typed, text, expected) in [
+            ("bato", "bateau", false),
+            ("bato", "bateaux", true),
+            ("Batox", "bateaux", false),
+        ] {
+            let actual = omits_silent_ending(typed, text, &similar_texts);
+
+            assert_eq!(actual, expected, "{typed} {text}");
+        }
+    }
 
     #[test]
     fn find_by_pronunciation_returns_the_words_that_a_simplified_one_stands_for() {

@@ -9,7 +9,7 @@ use crate::deviations::Deviation;
 use crate::dictionary::Dictionary;
 use crate::elision::{elide_before, strip_elided};
 use crate::pronouncer::Pronouncer;
-use crate::pronunciation::{SimilarText, find_by_pronunciation};
+use crate::pronunciation::{SimilarText, find_by_pronunciation, omits_silent_ending};
 use crate::settings::Settings;
 use crate::simplify::{
     SimplifiedForm, has_diacritics, has_same_letters, lacks_only_diacritics, lacks_only_marks,
@@ -33,6 +33,10 @@ const SOUND_ALONE_PROBABILITY: f64 = 1.0;
 /// simplified spelling of another word. "meson" gives "maison" only when it is
 /// much more probable than "méson" in the sentence.
 const SOUND_BESIDES_SPELLING_PROBABILITY: f64 = 1e-4;
+/// The probability that a word written as it sounds lacks the silent letters at
+/// the end of a text, when another text sounds the same without them. They often
+/// mark the gender or the number, which the typed word then shows.
+const OMITTED_ENDING_PROBABILITY: f64 = 0.1;
 /// The probability that a form of a verb is typed in place of another one that
 /// sounds the same.
 const MIXED_ENDING_PROBABILITY: f64 = 0.02;
@@ -571,7 +575,10 @@ impl ReadingFinder<'_> {
         let has_other_ending =
             |similar: &SimilarText| texts_with_other_ending.contains(&similar.text.as_str());
         let read = |similar: &SimilarText| {
-            let probability = sound_probability * similar.probability;
+            let mut probability = sound_probability * similar.probability;
+            if omits_silent_ending(typed, &similar.text, similar_texts) {
+                probability *= OMITTED_ENDING_PROBABILITY;
+            }
             let origin = if has_other_ending(similar) {
                 Origin::VerbForm { probability }
             } else {
