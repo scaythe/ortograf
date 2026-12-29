@@ -266,6 +266,12 @@ The model is built from these public sources, each under its own license:
   - [Pro Git](https://github.com/progit/progit2-fr), under CC BY-NC-SA 3.0,
     which forbids commercial use
 
+The model leaves out the sentences with a misspelled word, such as "déja" for
+"déjà". A word counts as misspelled when a word of Lexique that only differs by
+its diacritics is much more frequent. If both spellings are in Lexique, such as
+"coté" and "côté", a word only counts as misspelled where the other spelling is
+much more frequent both after the previous word and before the next one.
+
 ## License
 
 MIT, as `LICENSE` states.

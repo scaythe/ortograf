@@ -123,7 +123,8 @@ fn split_diacritics(text: &str) -> Vec<char> {
         .collect()
 }
 
-fn remove_diacritics(word: &str) -> String {
+/// Also writes the ligatures as two letters, such as "oe" for "œ".
+pub(crate) fn remove_diacritics(word: &str) -> String {
     split_ligatures(word)
         .nfd()
         .filter(|letter| !is_combining_mark(*letter))

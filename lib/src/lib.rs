@@ -23,6 +23,7 @@ mod documentation;
 mod elision;
 pub mod evaluation;
 pub mod graphemes;
+mod misspellings;
 pub mod model;
 pub mod output;
 pub mod pronouncer;

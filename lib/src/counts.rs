@@ -1,5 +1,6 @@
 //! Counts the words of the sentences that a model is built from.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::statistics::{EntryId, SENTENCE_END, SENTENCE_START, VERBATIM};
@@ -49,7 +50,7 @@ pub enum EntryKind {
     Mark,
 }
 
-pub fn count_sequences(sentences: &[String]) -> SequenceCounts {
+pub fn count_sequences<'a>(sentences: impl IntoIterator<Item = &'a String>) -> SequenceCounts {
     let mut counts = SequenceCounts::default();
     for marker in [SENTENCE_START, SENTENCE_END, VERBATIM] {
         counts.find_or_create_id(marker, EntryKind::Mark);
@@ -70,6 +71,23 @@ impl SequenceCounts {
         }
     }
 
+    /// Returns the entries of a counted sentence, with its start and its end.
+    pub fn list_entries(&self, sentence: &[Token]) -> Vec<&CountedEntry> {
+        let described = sentence.iter().filter_map(describe_token);
+        let texts = [Cow::from(SENTENCE_START)]
+            .into_iter()
+            .chain(described.map(|(text, _)| text))
+            .chain([Cow::from(SENTENCE_END)]);
+        texts
+            .map(|text| &self.entries[self.ids[text.as_ref()].0 as usize])
+            .collect()
+    }
+
+    pub fn count_pair(&self, pair: [&CountedEntry; 2]) -> u32 {
+        let ids = pair.map(|entry| entry.id);
+        self.pairs.get(&ids).copied().unwrap_or(0)
+    }
+
     fn add_sentence(&mut self, sentence: &[Token]) {
         self.add_sequences(sentence);
         self.add_compounds(sentence);
@@ -80,15 +98,8 @@ impl SequenceCounts {
         let start = self.add_entry(SENTENCE_START, EntryKind::Mark);
         let mut preceding = [start, start];
         *self.pairs.entry(preceding).or_default() += 1;
-        for token in sentence {
-            let id = match token.kind {
-                TokenKind::Space => continue,
-                TokenKind::Word => self.add_entry(&normalize_word(token.text), EntryKind::Word),
-                TokenKind::Mark => self.add_entry(token.text, EntryKind::Mark),
-                TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code | TokenKind::Quote => {
-                    self.add_entry(VERBATIM, EntryKind::Mark)
-                }
-            };
+        for (text, kind) in sentence.iter().filter_map(describe_token) {
+            let id = self.add_entry(&text, kind);
             preceding = self.add_sequence(preceding, id);
         }
         let end = self.add_entry(SENTENCE_END, EntryKind::Mark);
@@ -143,6 +154,18 @@ impl SequenceCounts {
         *self.pairs.entry([second, third]).or_default() += 1;
         *self.triples.entry([first, second, third]).or_default() += 1;
         [second, third]
+    }
+}
+
+/// Returns the text and the kind of the entry of a token. The spaces have none.
+fn describe_token<'a>(token: &Token<'a>) -> Option<(Cow<'a, str>, EntryKind)> {
+    match token.kind {
+        TokenKind::Space => None,
+        TokenKind::Word => Some((normalize_word(token.text).into(), EntryKind::Word)),
+        TokenKind::Mark => Some((token.text.into(), EntryKind::Mark)),
+        TokenKind::Verbatim | TokenKind::Italic | TokenKind::Code | TokenKind::Quote => {
+            Some((VERBATIM.into(), EntryKind::Mark))
+        }
     }
 }
 

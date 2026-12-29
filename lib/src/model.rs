@@ -10,6 +10,7 @@ use crate::categories::{Category, CategoryId, find_main_category};
 use crate::counts::{CountedEntry, EntryKind, SequenceCounts, count_sequences};
 use crate::dictionary::Dictionary;
 use crate::graphemes::{Grapheme, compute_probabilities};
+use crate::misspellings::find_correct_sentences;
 use crate::pronouncer::{GraphemeId, Pronouncer, write_context};
 use crate::pronunciation::Pronunciation;
 use crate::simplify::SimplifiedForm;
@@ -160,7 +161,7 @@ pub struct EnglishWord {
 /// What a model is built from.
 #[derive(Debug, Default)]
 pub struct ModelSources {
-    /// Correct French sentences.
+    /// French sentences. The model leaves out those with a misspelled word.
     pub sentences: Vec<String>,
     pub lexicon: Lexicon,
     /// The graphemes of French words.
@@ -171,7 +172,7 @@ pub struct ModelSources {
 /// Builds a model in an empty database.
 pub fn build_model(mut connection: Connection, sources: &ModelSources) -> Result<Model> {
     let lexicon = &sources.lexicon;
-    let mut counts = count_sequences(&sources.sentences);
+    let mut counts = count_sequences(find_correct_sentences(&sources.sentences, lexicon));
     counts.add_words(lexicon.keys());
     let transaction = connection.transaction()?;
     transaction.execute_batch(SCHEMA)?;
