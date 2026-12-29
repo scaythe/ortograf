@@ -105,13 +105,14 @@ The model is `ortograf/model.sqlite` in the data directory of the user,
 
 ## Window
 
-The `ortograf-gui` program opens a window that shows the correction of a text
-while it is typed. It needs GNOME. If the model is missing, or comes from an
-incompatible version of ortograf, the program first builds one, as `ortograf
+The `ortograf-gui-gnome` program opens a window that shows the correction of a
+text while it is typed. It needs GNOME. If the model is missing, or comes from
+an incompatible version of ortograf, the program first builds one, as `ortograf
 build` does. The releases only contain the `ortograf` command. To compile the
-window, run `mise run build-gui`, which needs podman and writes the program
-`target/gui/release/ortograf-gui`. To open the window from any application, add
-a custom shortcut for this program in the settings of GNOME.
+window, run `mise run build-gui-gnome`, which needs podman and writes the
+program `target/gui-gnome/release/ortograf-gui-gnome`. To open the window from
+any application, add a custom shortcut for this program in the settings of
+GNOME.
 
 - The `Insert` button, or Ctrl+Enter, closes the window and pastes the corrected
   text in the application used before. The first time, GNOME asks for the
@@ -220,8 +221,8 @@ of a word. The correction then uses the rest of the sentence to choose one.
 The correction can also be used as a library, and `lib/src/lib.rs` lists its
 steps. `mise run test` runs the tests. `mise run lint` runs clippy on the code
 and arbitre on the workflows, and checks the format of the files. `mise run fmt`
-formats the files. `mise run lint-gui` runs clippy on the code of the window, in
-the container that `mise run build-gui` uses.
+formats the files. `mise run lint-gui-gnome` runs clippy on the code of the
+window, in the container that `mise run build-gui-gnome` uses.
 
 To publish a release, run the "Release" workflow from the Actions tab of GitHub,
 and give it the version, such as `0.1.0`. It checks the code, compiles the

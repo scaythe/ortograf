@@ -36,22 +36,22 @@ run = [
   "tar --create --gzip --file target/ortograf-x86_64-unknown-linux-musl.tar.gz LICENSE README.md --directory target/x86_64-unknown-linux-musl/release ortograf",
 ]
 
-[tasks.build-gui]
-description = "Compiles the window, as target/gui/release/ortograf-gui"
-run = "mise run gui-cargo -- build --release"
+[tasks.build-gui-gnome]
+description = "Compiles the window, as target/gui-gnome/release/ortograf-gui-gnome"
+run = "mise run gui-gnome-cargo -- build --release"
 
-[tasks.lint-gui]
+[tasks.lint-gui-gnome]
 description = "Checks the code of the window with clippy"
-run = "mise run gui-cargo -- clippy --all-targets -- --deny warnings"
+run = "mise run gui-gnome-cargo -- clippy --all-targets -- --deny warnings"
 
 # The container holds the development files of GTK, which the system does not
 # need. Its build directory is not the one of the system, because the two have
 # different libraries.
-[tasks.gui-cargo]
+[tasks.gui-gnome-cargo]
 description = "Runs a cargo command on the window, in a container"
 hide = true
 raw_args = true
 run = [
-  "podman build --quiet --build-arg RUST_VERSION=$(mise current rust) --tag ortograf-gui gui",
-  "podman run --rm --security-opt label=disable --volume {{config_root}}:/ortograf --volume ortograf-gui-cargo:/usr/local/cargo/registry --workdir /ortograf/gui --env CARGO_TARGET_DIR=/ortograf/target/gui ortograf-gui cargo",
+  "podman build --quiet --build-arg RUST_VERSION=$(mise current rust) --tag ortograf-gui-gnome gui-gnome",
+  "podman run --rm --security-opt label=disable --volume {{config_root}}:/ortograf --volume ortograf-gui-gnome-cargo:/usr/local/cargo/registry --workdir /ortograf/gui-gnome --env CARGO_TARGET_DIR=/ortograf/target/gui-gnome ortograf-gui-gnome cargo",
 ]

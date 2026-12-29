@@ -998,7 +998,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ortograf-gui"
+name = "ortograf-gui-gnome"
 version = "0.0.0"
 dependencies = [
  "anyhow",

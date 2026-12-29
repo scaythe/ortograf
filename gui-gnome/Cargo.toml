@@ -1,5 +1,5 @@
 [package]
-name = "ortograf-gui"
+name = "ortograf-gui-gnome"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

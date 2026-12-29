@@ -1,6 +1,6 @@
 [workspace]
-members = ["cli", "gui", "input-method", "lib"]
-# The compilation of gui needs the development files of GTK.
+members = ["cli", "gui-gnome", "input-method", "lib"]
+# The compilation of gui-gnome needs the development files of GTK.
 default-members = ["lib", "input-method", "cli"]
 resolver = "3"
 
