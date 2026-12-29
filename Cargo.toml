@@ -5,6 +5,7 @@ default-members = ["lib", "input-method", "cli"]
 resolver = "3"
 
 [workspace.package]
+authors = ["scaythe"]
 edition = "2024"
 license = "MIT"
 publish = false

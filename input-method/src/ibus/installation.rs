@@ -36,12 +36,15 @@ fn find_service_settings() -> Result<PathBuf> {
     Ok(configuration.join(format!("systemd/user/{SERVICE}.d/ortograf.conf")))
 }
 
+/// Fills in the author and the domain of the translations, even without
+/// translations, because IBus logs an error for each one that is missing.
 fn describe_component(program: &Path, arguments: &[&str]) -> Result<String> {
     let program = read_plain_path(program)?;
     let arguments = arguments.join(" ");
     let version = ortograf::VERSION;
     let description = ortograf::DESCRIPTION;
     let homepage = env!("CARGO_PKG_REPOSITORY");
+    let author = env!("CARGO_PKG_AUTHORS");
     let license = env!("CARGO_PKG_LICENSE");
     Ok(format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
@@ -50,8 +53,10 @@ fn describe_component(program: &Path, arguments: &[&str]) -> Result<String> {
   <description>{description}</description>
   <exec>{program} {arguments}</exec>
   <version>{version}</version>
+  <author>{author}</author>
   <license>{license}</license>
   <homepage>{homepage}</homepage>
+  <textdomain></textdomain>
   <engines>
     <engine>
       <name>{ENGINE_NAME}</name>
@@ -125,6 +130,14 @@ mod tests {
         let actual = describe_component(Path::new("/opt/ortograf"), &["method", "run"]).unwrap();
 
         assert!(actual.contains("<exec>/opt/ortograf method run</exec>"));
+    }
+
+    #[test]
+    fn describe_component_has_the_fields_that_ibus_expects() {
+        let actual = describe_component(Path::new("/opt/ortograf"), &[]).unwrap();
+
+        assert!(actual.contains("<author>scaythe</author>"));
+        assert!(actual.contains("<textdomain>"));
     }
 
     #[test]
