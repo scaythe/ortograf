@@ -67,7 +67,10 @@ impl<'a> SequenceFinder<'a> {
         for token_readings in readings {
             sequences = self.extend_sequences(&sequences, token_readings)?;
         }
-        self.end_sequences(sequences)
+        let best = sequences
+            .into_values()
+            .max_by(|a, b| a.score.total_cmp(&b.score));
+        Ok(best.expect("each token has a reading"))
     }
 
     fn extend_sequences(
@@ -108,19 +111,6 @@ impl<'a> SequenceFinder<'a> {
             last = [last[1], entry.as_ref().map(|entry| entry.id)];
         }
         Ok((last, score))
-    }
-
-    /// Adds the end of the sentence to the sequences, and returns the best one.
-    fn end_sequences(&self, sequences: BTreeMap<PrecedingEntries, Sequence>) -> Result<Sequence> {
-        let end = [Some(self.statistics.find_sentence_end()?)];
-        let mut best: Option<Sequence> = None;
-        for (last, mut sequence) in sequences {
-            sequence.score += self.score_entries(last, &end)?.1;
-            if best.as_ref().is_none_or(|best| sequence.score > best.score) {
-                best = Some(sequence);
-            }
-        }
-        Ok(best.expect("each token has a reading"))
     }
 }
 

@@ -6,7 +6,6 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use crate::categories::CategoryId;
 
 pub const SENTENCE_START: &str = "<start>";
-pub const SENTENCE_END: &str = "<end>";
 /// Stands for any text that is not to be corrected.
 pub const VERBATIM: &str = "<verbatim>";
 
@@ -23,7 +22,7 @@ const USUAL_CATEGORY_WEIGHT: f64 = 10.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntryId(pub u32);
 
-/// A known word, a punctuation mark, a number, or a marker, such as the end of
+/// A known word, a punctuation mark, a number, or a marker, such as the start of
 /// a sentence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -66,10 +65,6 @@ impl<'a> Statistics<'a> {
 
     pub fn find_verbatim(&self) -> Result<Entry> {
         self.find_marker(VERBATIM)
-    }
-
-    pub fn find_sentence_end(&self) -> Result<Entry> {
-        self.find_marker(SENTENCE_END)
     }
 
     pub fn find_start_entries(&self) -> Result<PrecedingEntries> {

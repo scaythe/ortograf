@@ -213,6 +213,31 @@ mod tests {
     }
 
     #[test]
+    fn choose_readings_does_not_need_a_punctuation_mark_at_the_end() {
+        let mut sentences = vec!["Elle a passé."; 300];
+        sentences.push("Elle a passé");
+        let words = ["elle", "a", "passé", "passe"].map(|word| (word, 1.0));
+        let model = build(&sentences, &words);
+
+        for (text, expected) in [
+            ("elle a passe.", "elle a passé."),
+            ("elle a passe", "elle a passé"),
+        ] {
+            let readings = find_readings(
+                &tokenize(text),
+                &model.dictionary(),
+                &model.pronouncer(),
+                &Settings::default(),
+            )
+            .unwrap();
+            let chosen = choose_readings(&readings, &model.statistics()).unwrap();
+            let actual: String = chosen.into_iter().map(|token| token.text).collect();
+
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
     fn find_doubts_lists_the_texts_from_the_most_probable() {
         let model = build(&["Oui."], &[("passe", 1.0), ("passé", 30.0), ("où", 1.0)]);
         let readings = find_readings(

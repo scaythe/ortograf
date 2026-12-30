@@ -46,19 +46,21 @@ impl<'a> MisspellingFinder<'a> {
     }
 
     fn has_misspelled_entry(&self, sentence: &[&CountedEntry]) -> bool {
-        sentence
-            .array_windows()
-            .any(|[before, word, after]| self.is_misspelled(before, word, after))
+        (1..sentence.len()).any(|index| {
+            let after = sentence.get(index + 1).copied();
+            self.is_misspelled(sentence[index - 1], sentence[index], after)
+        })
     }
 
     /// Tells whether a word of the lexicon that only differs by its diacritics is
     /// much more frequent. When the lexicon has the two words, only their
-    /// frequencies next to the words around count.
+    /// frequencies next to the words around count, and there must be a word or a
+    /// mark on both sides.
     fn is_misspelled(
         &self,
         before: &CountedEntry,
         word: &CountedEntry,
-        after: &CountedEntry,
+        after: Option<&CountedEntry>,
     ) -> bool {
         let Some(corrections) = self.corrections.get(&word.id) else {
             return false;
@@ -68,6 +70,9 @@ impl<'a> MisspellingFinder<'a> {
                 .iter()
                 .any(|correction| is_much_more_frequent(correction.count, word.count));
         }
+        let Some(after) = after else {
+            return false;
+        };
         // "coté" is a word, but not in "à coté de".
         corrections.iter().any(|correction| {
             self.is_better_pair([before, correction], [before, word])
@@ -188,6 +193,25 @@ mod tests {
             let sentences = write_sentences(&[&usual[..], &[sentence]].concat());
 
             let actual = find_correct_sentences(&sentences, &build_lexicon(&lexicon));
+
+            let is_kept = actual.iter().any(|kept| *kept == sentence);
+            assert_eq!(is_kept, expected, "{sentence}");
+        }
+    }
+
+    #[test]
+    fn find_correct_sentences_checks_the_last_word_of_a_sentence_without_punctuation() {
+        let lexicon = build_lexicon(&["un", "déjà", "à", "coté", "côté"]);
+        let usual = [["Un déjà."; 10], ["À côté."; 10]].concat();
+
+        for (sentence, expected) in [
+            ("Un déja", false),
+            // No word after "coté" can call for "côté".
+            ("À coté", true),
+        ] {
+            let sentences = write_sentences(&[&usual[..], &[sentence]].concat());
+
+            let actual = find_correct_sentences(&sentences, &lexicon);
 
             let is_kept = actual.iter().any(|kept| *kept == sentence);
             assert_eq!(is_kept, expected, "{sentence}");

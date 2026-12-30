@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
-use crate::statistics::{EntryId, SENTENCE_END, SENTENCE_START, VERBATIM};
+use crate::statistics::{EntryId, SENTENCE_START, VERBATIM};
 use crate::tokens::{HYPHEN, Token, TokenKind, tokenize};
 use crate::words::normalize_word;
 
@@ -52,7 +52,7 @@ pub enum EntryKind {
 
 pub fn count_sequences<'a>(sentences: impl IntoIterator<Item = &'a String>) -> SequenceCounts {
     let mut counts = SequenceCounts::default();
-    for marker in [SENTENCE_START, SENTENCE_END, VERBATIM] {
+    for marker in [SENTENCE_START, VERBATIM] {
         counts.find_or_create_id(marker, EntryKind::Mark);
     }
     for text in sentences {
@@ -71,13 +71,12 @@ impl SequenceCounts {
         }
     }
 
-    /// Returns the entries of a counted sentence, with its start and its end.
+    /// Returns the entries of a counted sentence, with its start.
     pub fn list_entries(&self, sentence: &[Token]) -> Vec<&CountedEntry> {
         let described = sentence.iter().filter_map(describe_token);
         let texts = [Cow::from(SENTENCE_START)]
             .into_iter()
-            .chain(described.map(|(text, _)| text))
-            .chain([Cow::from(SENTENCE_END)]);
+            .chain(described.map(|(text, _)| text));
         texts
             .map(|text| &self.entries[self.ids[text.as_ref()].0 as usize])
             .collect()
@@ -102,8 +101,6 @@ impl SequenceCounts {
             let id = self.add_entry(&text, kind);
             preceding = self.add_sequence(preceding, id);
         }
-        let end = self.add_entry(SENTENCE_END, EntryKind::Mark);
-        self.add_sequence(preceding, end);
     }
 
     fn add_compounds(&mut self, sentence: &[Token]) {
