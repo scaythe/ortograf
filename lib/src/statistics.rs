@@ -11,9 +11,10 @@ pub const VERBATIM: &str = "<verbatim>";
 
 /// Probability of a word that the model does not know.
 pub const UNKNOWN_WORD_PROBABILITY: f64 = 1e-8;
-/// Factor applied each time that a sequence was never met, and that the
-/// statistics use one word of context less ("stupid backoff").
-const BACKOFF: f64 = 0.4;
+/// What is removed from the count of each sequence met, and shared between all the
+/// words, met or not. The usual value is about 0.75. A greater one relies less on
+/// the sequences met only once.
+const DISCOUNT: f64 = 0.9;
 
 /// Weight, in occurrences, of the usual probability of a category against its
 /// probability after an entry. It matters after the rare entries.
@@ -42,6 +43,30 @@ struct EntryCategory {
 /// The two entries before an entry, the nearest last. `None` is an unknown
 /// word.
 pub type PrecedingEntries = [Option<EntryId>; 2];
+
+/// What was met after one or two entries.
+#[derive(Default)]
+struct Followers {
+    /// The sum of the counts of the sequences.
+    count: u32,
+    /// The number of different words.
+    words: u32,
+}
+
+impl Followers {
+    /// Computes the probability of a word from the count of its sequence, and from
+    /// its probability after one entry less (Kneser-Ney smoothing). The more
+    /// different words were met, the more this second probability matters.
+    fn interpolate(&self, count: u32, shorter_probability: f64) -> f64 {
+        if self.count == 0 {
+            return shorter_probability;
+        }
+        let total = f64::from(self.count);
+        let discounted = (f64::from(count) - DISCOUNT).max(0.0) / total;
+        let shared = DISCOUNT * f64::from(self.words) / total;
+        discounted + shared * shorter_probability
+    }
+}
 
 pub struct Statistics<'a> {
     connection: &'a Connection,
@@ -80,35 +105,42 @@ impl<'a> Statistics<'a> {
     /// Returns the logarithm of the probability of an entry after others.
     /// `None` is an unknown entry.
     pub fn score(&self, preceding: PrecedingEntries, entry: Option<&Entry>) -> Result<f64> {
-        let Some(entry) = entry else {
-            return Ok((BACKOFF * BACKOFF * UNKNOWN_WORD_PROBABILITY).ln());
-        };
         let probability = match preceding {
             [Some(first), Some(second)] => self.compute_after_two(first, second, entry)?,
-            [None, Some(second)] => BACKOFF * self.compute_after_one(second, entry)?,
-            [_, None] => BACKOFF * BACKOFF * entry.probability,
+            [None, Some(second)] => self.compute_after_one(second, entry)?,
+            [_, None] => entry.map_or(UNKNOWN_WORD_PROBABILITY, |entry| entry.probability),
         };
         Ok(probability.ln())
     }
 
-    fn compute_after_two(&self, first: EntryId, second: EntryId, entry: &Entry) -> Result<f64> {
-        let triples = self.count_triple(first, second, entry.id)?;
-        if triples == 0 {
-            return Ok(BACKOFF * self.compute_after_one(second, entry)?);
-        }
-        Ok(f64::from(triples) / f64::from(self.count_pair(first, second)?))
+    fn compute_after_two(
+        &self,
+        first: EntryId,
+        second: EntryId,
+        entry: Option<&Entry>,
+    ) -> Result<f64> {
+        let count = match entry {
+            Some(entry) => self.count_triple(first, second, entry.id)?,
+            None => 0,
+        };
+        let followers = self.count_pair_followers(first, second)?;
+        Ok(followers.interpolate(count, self.compute_after_one(second, entry)?))
     }
 
-    fn compute_after_one(&self, previous: EntryId, entry: &Entry) -> Result<f64> {
-        let pairs = self.count_pair(previous, entry.id)?;
-        if pairs == 0 {
-            return Ok(BACKOFF * self.compute_after_category(previous, entry)?);
-        }
-        Ok(f64::from(pairs) / f64::from(self.count_entry(previous)?))
+    fn compute_after_one(&self, previous: EntryId, entry: Option<&Entry>) -> Result<f64> {
+        let (count, usual_probability) = match entry {
+            Some(entry) => (
+                self.count_words_before(previous, entry.id)?,
+                self.compute_after_category(previous, entry)?,
+            ),
+            None => (0, UNKNOWN_WORD_PROBABILITY),
+        };
+        let followers = self.count_entry_followers(previous)?;
+        Ok(followers.interpolate(count, usual_probability))
     }
 
-    /// Computes the probability of an entry never met after another. An infinitive
-    /// is more probable when other infinitives were met there.
+    /// Computes the probability of an entry after another from its category. An
+    /// infinitive is more probable when other infinitives were met there.
     fn compute_after_category(&self, previous: EntryId, entry: &Entry) -> Result<f64> {
         let Some(category) = &entry.category else {
             return Ok(entry.probability);
@@ -127,10 +159,28 @@ impl<'a> Statistics<'a> {
         Ok(query.query_row([id.0], |row| row.get(0))?)
     }
 
-    fn count_pair(&self, first: EntryId, second: EntryId) -> Result<u32> {
+    fn count_entry_followers(&self, id: EntryId) -> Result<Followers> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT surrounding_pairs AS count, following_words AS words
+             FROM entries WHERE id = ?",
+        )?;
+        Ok(query.query_row([id.0], read_followers)?)
+    }
+
+    fn count_pair_followers(&self, first: EntryId, second: EntryId) -> Result<Followers> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT following_count AS count, following_words AS words
+             FROM pairs WHERE first = ? AND second = ?",
+        )?;
+        let followers = query.query_row([first.0, second.0], read_followers);
+        Ok(followers.optional()?.unwrap_or_default())
+    }
+
+    /// Counts the different words met before a pair.
+    fn count_words_before(&self, first: EntryId, second: EntryId) -> Result<u32> {
         let mut query = self
             .connection
-            .prepare_cached("SELECT count FROM pairs WHERE first = ? AND second = ?")?;
+            .prepare_cached("SELECT preceding_words FROM pairs WHERE first = ? AND second = ?")?;
         let count = query.query_row([first.0, second.0], |row| row.get(0));
         Ok(count.optional()?.unwrap_or(0))
     }
@@ -157,6 +207,13 @@ fn read_entry(row: &Row) -> rusqlite::Result<Entry> {
         id: EntryId(row.get("id")?),
         probability: row.get("probability")?,
         category: read_category(row)?,
+    })
+}
+
+fn read_followers(row: &Row) -> rusqlite::Result<Followers> {
+    Ok(Followers {
+        count: row.get("count")?,
+        words: row.get("words")?,
     })
 }
 
@@ -191,6 +248,60 @@ mod tests {
         let never_met = statistics.score(after_va, Some(&find("a"))).unwrap();
 
         assert!(met > never_met);
+    }
+
+    #[test]
+    fn score_of_a_word_never_met_depends_on_how_many_words_were_met() {
+        let model = build(
+            &[
+                "il a faim",
+                "il a faim",
+                "il a faim",
+                "il est grand",
+                "il est là",
+                "il est ici",
+            ],
+            &[("mer", 1.0)],
+        );
+        let statistics = model.statistics();
+        let find = |text| statistics.find_entry(text).unwrap().unwrap();
+        let never_met = find("mer");
+
+        for entry in [Some(&never_met), None] {
+            let score_after = |verb| {
+                let preceding = [Some(find("il").id), Some(find(verb).id)];
+                statistics.score(preceding, entry).unwrap()
+            };
+
+            assert!(score_after("est") > score_after("a"), "{entry:?}");
+        }
+    }
+
+    #[test]
+    fn score_prefers_a_word_met_in_several_contexts() {
+        let model = build(
+            &[
+                "un chat dort",
+                "le chat dort",
+                "ce chat dort",
+                "un chat mange",
+                "un chat mange",
+                "un chat mange",
+            ],
+            &[("mon", 1.0)],
+        );
+        let statistics = model.statistics();
+        let find = |text| statistics.find_entry(text).unwrap().unwrap();
+        let after_mon_chat = [Some(find("mon").id), Some(find("chat").id)];
+
+        let in_several = statistics
+            .score(after_mon_chat, Some(&find("dort")))
+            .unwrap();
+        let in_one = statistics
+            .score(after_mon_chat, Some(&find("mange")))
+            .unwrap();
+
+        assert!(in_several > in_one);
     }
 
     #[test]

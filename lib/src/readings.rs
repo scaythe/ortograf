@@ -39,7 +39,7 @@ const SOUND_BESIDES_SPELLING_PROBABILITY: f64 = 1e-4;
 const OMITTED_ENDING_PROBABILITY: f64 = 0.1;
 /// The probability that a form of a verb is typed in place of another one that
 /// sounds the same.
-const MIXED_ENDING_PROBABILITY: f64 = 0.02;
+const MIXED_ENDING_PROBABILITY: f64 = 0.005;
 
 /// A token with its readings. There is at least one, and a single one is
 /// certain.

@@ -233,9 +233,10 @@ of a word. The correction then uses the rest of the sentence to choose one.
 
    The correction then keeps the most probable sequence of words in each
    sentence. The probability of a word depends on the two words before it. When
-   a word never follows the previous one in the sentences used to build the
-   model, the correction relies on the grammatical category of the word. For
-   example, an infinitive often follows "à", but almost never "a"
+   these two words rarely appear together in the sentences used to build the
+   model, the probability depends more on the previous word alone, and on the
+   grammatical category of the word itself. For example, an infinitive often
+   follows "à", but almost never "a"
 6. An unknown word that is common in English, such as "layer", can stay as it
    is. The more frequent it is in English, the more likely it is to stay. An
    English word that is also a French word without its diacritics, such as

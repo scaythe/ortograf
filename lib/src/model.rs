@@ -37,7 +37,7 @@ const FRENCH_LETTERS: &str = "àâæçéèêëîïôœùûüÿ";
 
 /// Changes with the tables, so that a program does not read the model of another
 /// version.
-const MODEL_VERSION: i32 = 3;
+const MODEL_VERSION: i32 = 4;
 const SCHEMA: &str = "
     CREATE TABLE entries (
         id INTEGER PRIMARY KEY,
@@ -48,7 +48,11 @@ const SCHEMA: &str = "
         probability REAL NOT NULL,
         is_name INTEGER NOT NULL,
         -- NULL for the entries that the lexicon lacks.
-        category INTEGER
+        category INTEGER,
+        -- The number of different words after the entry.
+        following_words INTEGER NOT NULL DEFAULT 0,
+        -- The number of different pairs of a word before the entry and one after.
+        surrounding_pairs INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE categories (id INTEGER PRIMARY KEY, probability REAL NOT NULL);
     -- The compounds, by the simplified form of their words written together.
@@ -75,7 +79,11 @@ const SCHEMA: &str = "
         PRIMARY KEY (context, grapheme)
     ) WITHOUT ROWID;
     CREATE TABLE pairs (
-        first INTEGER, second INTEGER, count INTEGER NOT NULL,
+        first INTEGER, second INTEGER,
+        -- The number of different words before the pair.
+        preceding_words INTEGER NOT NULL,
+        -- How many times a word follows the pair, and the number of different ones.
+        following_count INTEGER NOT NULL, following_words INTEGER NOT NULL,
         PRIMARY KEY (first, second)
     ) WITHOUT ROWID;
     -- How many times a word of a category follows an entry.
@@ -195,7 +203,8 @@ pub fn build_model(mut connection: Connection, sources: &ModelSources) -> Result
     insert_verb_homophones(&transaction, lexicon)?;
     insert_english_words(&transaction, &sources.english_words)?;
     insert_graphemes(&transaction, &compute_probabilities(&sources.graphemes))?;
-    insert_pairs(&transaction, &counts.pairs)?;
+    insert_pairs(&transaction, &counts.triples)?;
+    update_entry_followers(&transaction)?;
     insert_triples(&transaction, &counts.triples)?;
     insert_category_pairs(&transaction)?;
     transaction.execute_batch(INDEXES)?;
@@ -435,14 +444,56 @@ fn number_graphemes<'a>(
     graphemes.into_iter().zip((0..).map(GraphemeId)).collect()
 }
 
-fn insert_pairs(connection: &Connection, pairs: &HashMap<[EntryId; 2], u32>) -> Result<()> {
-    let mut insertion =
-        connection.prepare("INSERT INTO pairs (first, second, count) VALUES (?, ?, ?)")?;
-    let mut sorted: Vec<_> = pairs.iter().collect();
-    sorted.sort_unstable();
-    for ([first, second], count) in sorted {
-        insertion.execute(params![first.0, second.0, count])?;
+fn insert_pairs(connection: &Connection, triples: &HashMap<[EntryId; 3], u32>) -> Result<()> {
+    let mut insertion = connection.prepare(
+        "INSERT INTO pairs (first, second, preceding_words, following_count, following_words)
+         VALUES (?, ?, ?, ?, ?)",
+    )?;
+    for ([first, second], pair) in count_around_pairs(triples) {
+        insertion.execute(params![
+            first.0,
+            second.0,
+            pair.preceding_words,
+            pair.following_count,
+            pair.following_words
+        ])?;
     }
+    Ok(())
+}
+
+/// What the sentences hold around a pair of entries.
+#[derive(Default)]
+struct PairSurroundings {
+    preceding_words: u32,
+    following_count: u32,
+    following_words: u32,
+}
+
+fn count_around_pairs(
+    triples: &HashMap<[EntryId; 3], u32>,
+) -> BTreeMap<[EntryId; 2], PairSurroundings> {
+    let mut pairs: BTreeMap<_, PairSurroundings> = BTreeMap::new();
+    for ([first, second, third], count) in triples {
+        pairs.entry([*second, *third]).or_default().preceding_words += 1;
+        let before = pairs.entry([*first, *second]).or_default();
+        before.following_count += count;
+        before.following_words += 1;
+    }
+    pairs
+}
+
+/// Counts what follows each entry in the pairs.
+fn update_entry_followers(connection: &Connection) -> Result<()> {
+    connection.execute(
+        "UPDATE entries
+         SET surrounding_pairs = followers.pairs, following_words = followers.words
+         FROM (
+             SELECT first, sum(preceding_words) AS pairs, count(*) AS words
+             FROM pairs WHERE preceding_words > 0 GROUP BY first
+         ) AS followers
+         WHERE entries.id = followers.first",
+        [],
+    )?;
     Ok(())
 }
 
@@ -450,10 +501,10 @@ fn insert_pairs(connection: &Connection, pairs: &HashMap<[EntryId; 2], u32>) -> 
 fn insert_category_pairs(connection: &Connection) -> Result<()> {
     connection.execute(
         "INSERT INTO category_pairs (first, category, count)
-         SELECT pairs.first, entries.category, sum(pairs.count)
-         FROM pairs JOIN entries ON entries.id = pairs.second
+         SELECT triples.second, entries.category, sum(triples.count)
+         FROM triples JOIN entries ON entries.id = triples.third
          WHERE entries.category IS NOT NULL
-         GROUP BY pairs.first, entries.category",
+         GROUP BY triples.second, entries.category",
         [],
     )?;
     Ok(())

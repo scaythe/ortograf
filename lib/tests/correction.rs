@@ -113,7 +113,8 @@ fn correct_accepts_an_empty_text() {
 
 fn correct(text: &str) -> String {
     let sources = ModelSources {
-        sentences: SENTENCES.map(str::to_owned).into(),
+        // The model relies little on a sequence of words met only once.
+        sentences: SENTENCES.repeat(5).into_iter().map(str::to_owned).collect(),
         lexicon: list_words(&SENTENCES),
         ..ModelSources::default()
     };
