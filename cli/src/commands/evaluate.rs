@@ -43,10 +43,13 @@ fn correct_tokens(tokens: &[Token], model: &Model, settings: &Settings) -> Resul
 fn describe_evaluation(evaluation: &Evaluation) -> String {
     format!(
         "{} words\nWrong after the correction of the simplified texts:\n{}\
-         Wrong after the correction of the original texts:\n{}",
+         Wrong after the correction of the original texts:\n{}\
+         {} distinct words\nWrong after the correction of each word alone:\n{}",
         evaluation.words,
         describe_errors(&evaluation.errors, evaluation.words),
         describe_errors(&evaluation.added_errors, evaluation.words),
+        evaluation.distinct_words,
+        describe_errors(&evaluation.isolated_errors, evaluation.distinct_words),
     )
 }
 

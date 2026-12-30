@@ -100,8 +100,9 @@ To compile the `ortograf` command instead, install the tools of `mise.toml` with
   use by other programs
 - `ortograf evaluate [FILE...]` measures how well the correction restores the
   spelling of the files, or of the standard input. It corrects them once with
-  simplified words and once as they are, and lists the words that differ from
-  the original. The list also includes the errors of the original that the
+  simplified words and once as they are, then corrects each distinct word on its
+  own. For each of these three corrections, it lists the words that differ from
+  the original. The lists also include the errors of the original that the
   correction fixes
 
 The model is `ortograf/model.sqlite` in the data directory of the user,

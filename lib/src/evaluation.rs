@@ -1,8 +1,8 @@
-//! Measures how well a correction restores texts. Two measures compare the words
-//! with the original: one corrects the texts after their simplification, the other
-//! corrects them as they are.
+//! Measures how well a correction restores texts. Three measures compare the words
+//! with the original: one corrects the texts after their simplification, another
+//! corrects them as they are, and the last one corrects each word alone.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::Result;
 
@@ -19,6 +19,10 @@ pub struct Evaluation {
     pub errors: WrongReadings,
     /// Errors added by the correction of the original texts.
     pub added_errors: WrongReadings,
+    /// Distinct words of the texts.
+    pub distinct_words: usize,
+    /// Errors added by the correction of each distinct word alone.
+    pub isolated_errors: WrongReadings,
 }
 
 pub type WrongReadings = HashMap<WrongReading, usize>;
@@ -39,6 +43,7 @@ pub fn evaluate(
     for text in texts {
         evaluation.add_text(text, &correct)?;
     }
+    evaluation.add_isolated_words(texts, &correct)?;
     Ok(evaluation)
 }
 
@@ -60,6 +65,37 @@ impl Evaluation {
         add_errors(&mut self.added_errors, &units, &from_originals);
         Ok(())
     }
+
+    fn add_isolated_words(
+        &mut self,
+        texts: &[String],
+        correct: impl Fn(&[Token]) -> Result<Vec<String>>,
+    ) -> Result<()> {
+        let words = list_distinct_words(texts);
+        self.distinct_words = words.len();
+        for word in &words {
+            let tokens = tokenize(word);
+            let corrected = correct(&tokens)?.concat();
+            add_errors(&mut self.isolated_errors, &[&tokens], &[corrected]);
+        }
+        Ok(())
+    }
+}
+
+/// Returns each word once, as the texts first write it.
+fn list_distinct_words(texts: &[String]) -> Vec<String> {
+    let mut words = BTreeMap::new();
+    for text in texts {
+        let tokens = tokenize(text);
+        for unit in split_units(&tokens)
+            .into_iter()
+            .filter(|unit| is_word(unit))
+        {
+            let word = join_texts(unit);
+            words.entry(normalize_word(&word)).or_insert(word);
+        }
+    }
+    words.into_values().collect()
 }
 
 /// Groups the words that an apostrophe or a hyphen joins. The other tokens are
@@ -137,17 +173,40 @@ mod tests {
         };
         let correct = |tokens: &[Token]| Ok(tokens.iter().map(restore).collect());
 
-        let actual = evaluate(&["Été ou où `où` 12".to_owned()], correct).unwrap();
+        let actual = evaluate(&["Été ou où `où` 12 Ou".to_owned()], correct).unwrap();
 
         let error = WrongReading {
             expected: "où".to_owned(),
             actual: "ou".to_owned(),
         };
         let expected = Evaluation {
-            words: 3,
+            words: 4,
             errors: HashMap::from([(error.clone(), 1)]),
-            added_errors: HashMap::from([(error, 1)]),
+            added_errors: HashMap::from([(error.clone(), 1)]),
+            distinct_words: 3,
+            isolated_errors: HashMap::from([(error, 1)]),
         };
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn evaluate_corrects_each_word_without_the_others() {
+        let correct = |tokens: &[Token]| {
+            let is_alone = tokens.len() == 1;
+            let restore = |token: &Token| match token.text {
+                "allé" if is_alone => "allez".to_owned(),
+                text => text.to_owned(),
+            };
+            Ok(tokens.iter().map(restore).collect())
+        };
+
+        let actual = evaluate(&["Il est allé là".to_owned()], correct).unwrap();
+
+        let error = WrongReading {
+            expected: "allé".to_owned(),
+            actual: "allez".to_owned(),
+        };
+        assert_eq!(actual.added_errors, HashMap::new());
+        assert_eq!(actual.isolated_errors, HashMap::from([(error, 1)]));
     }
 }
